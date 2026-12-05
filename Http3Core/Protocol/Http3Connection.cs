@@ -339,29 +339,21 @@ public sealed class Http3Connection
         byte[] body = requestBody.ToArray();
         Console.WriteLine($"Request completed on stream {stream.Id}, body length: {body.Length}");
 
-        // QPACK field section:
-        //   Required Insert Count: 0
-        //   Delta Base: 0
-        //   :status: 200 (static table index 25)
-        //   content-type: text/plain (literal name and value)
-        byte[] responseHeaders =
-        [
-            0x00, 0x00,             // QPACK field section prefix
-            0xD9,                   // Indexed Field Line: static index 25 (:status 200)
-            0x27, 0x05,             // Literal name, length 12 (prefix integer continuation)
-            .. Encoding.ASCII.GetBytes("content-type"),
-            0x0A,                   // Value length 10
-            .. Encoding.ASCII.GetBytes("text/plain")
-        ];
+        var response = new Http3Response
+        {
+            StatusCode = 200
+        };
+        response.Headers.Add("content-type", "text/plain");
+
         byte[] responseBody = Encoding.UTF8.GetBytes("Hello from Http3Core!");
+        response.Body.Write(responseBody);
 
-        // Send response HEADERS.
+        byte[] responseHeaders = Http3ResponseWriter.EncodeHeaders(response);
+
         await Http3FrameWriter.WriteAsync(stream, 0x01, responseHeaders);
-        Console.WriteLine("Response HEADERS sent.");
 
-        // Send response DATA.
-        await Http3FrameWriter.WriteAsync(stream, 0x00, responseBody);
-        Console.WriteLine("Response DATA sent.");
+        if (response.Body.Length > 0)
+            await Http3FrameWriter.WriteAsync(stream, 0x00, Http3ResponseWriter.EncodeBody(response));
 
         // Finish the server's sending direction.
         stream.CompleteWrites();        

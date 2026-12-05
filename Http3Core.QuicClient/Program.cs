@@ -2,6 +2,7 @@
 using System.Net.Quic;
 using System.Net.Security;
 using System.Security.Authentication;
+using System.Text;
 using Http3Core.Protocol;
 
 var connectionOptions = new QuicClientConnectionOptions
@@ -71,8 +72,59 @@ requestStream.CompleteWrites();
 // Wait for the server's Section Acknowledgment.
 await http3Connection.SectionAcknowledged;
 
-Console.WriteLine(
-    $"Outstanding after ACK: " +
+Console.WriteLine($"Outstanding after ACK: " +
     $"{http3Connection.GetOutstandingFieldSectionCount(requestStream.Id)}");
 
+await ReadResponseAsync(requestStream, http3Connection, cancellation.Token);    
+
 Console.WriteLine("HTTP/3 connection closed.");
+
+static async Task ReadResponseAsync(QuicStream stream, Http3Connection http3Connection, CancellationToken cancellationToken = default)
+{
+    var headersReceived = false;            
+    var body = new MemoryStream();
+    while (await Http3FrameReader.TryReadAsync(stream, cancellationToken) is { } frame)
+    {
+        switch (frame.Type)
+        {
+            case 0x01: // HEADERS
+            {
+                if (headersReceived)
+                    throw new InvalidDataException("Unexpected additional HEADERS frame.");
+
+                headersReceived = true;
+    
+                using var payload = new MemoryStream(frame.Payload);
+                var fields = await http3Connection.DecodeFieldSectionAsync(payload, cancellationToken);
+
+                Console.WriteLine("Response headers:");
+                foreach (var field in fields)
+                    Console.WriteLine($"{field.Name}: {field.Value}");
+
+                break;
+            }
+
+            case 0x00: // DATA
+            {
+                if (!headersReceived)
+                    throw new InvalidDataException("DATA received before HEADERS.");
+
+                await body.WriteAsync(frame.Payload, cancellationToken);
+                break;
+            }
+
+            default:
+                Console.WriteLine($"Ignoring response frame type 0x{frame.Type:X}.");
+                break;
+        }
+    }
+
+    if (!headersReceived)
+        throw new InvalidDataException("Response contains no HEADERS frame.");
+
+    string responseBody = Encoding.UTF8.GetString(body.ToArray());
+
+    Console.WriteLine();
+    Console.WriteLine("Response body:");
+    Console.WriteLine(responseBody);
+}

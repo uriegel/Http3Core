@@ -1,0 +1,65 @@
+using Http3Core.Protocol;
+
+namespace Http3Core.Http;
+
+public static class Http3RequestParser
+{
+    public static Http3Request Parse(IReadOnlyList<QpackHeaderField> fields)
+    {
+        var request = new Http3Request();
+        bool regularHeaderSeen = false;
+
+        foreach (var field in fields)
+        {
+            if (field.Name.StartsWith(':'))
+            {
+                if (regularHeaderSeen)
+                    throw new InvalidDataException("Pseudo-headers must precede regular headers.");
+
+                switch (field.Name)
+                {
+                    case ":method":
+                        request.Method = field.Value;
+                        break;
+
+                    case ":scheme":
+                        request.Scheme = field.Value;
+                        break;
+
+                    case ":authority":
+                        request.Authority = field.Value;
+                        break;
+
+                    case ":path":
+                        request.Path = field.Value;
+                        break;
+
+                    default:
+                        throw new InvalidDataException(
+                            $"Unknown request pseudo-header: {field.Name}");
+                }
+            }
+            else
+            {
+                regularHeaderSeen = true;
+
+                if (!request.Headers.TryAdd(field.Name, field.Value))
+                    throw new InvalidDataException($"Duplicate header: {field.Name}");
+            }
+        }
+
+        if (string.IsNullOrEmpty(request.Method))
+            throw new InvalidDataException("Missing :method pseudo-header.");
+
+        if (string.IsNullOrEmpty(request.Scheme))
+            throw new InvalidDataException("Missing :scheme pseudo-header.");
+
+        if (string.IsNullOrEmpty(request.Authority))
+            throw new InvalidDataException("Missing :authority pseudo-header.");
+
+        if (string.IsNullOrEmpty(request.Path))
+            throw new InvalidDataException("Missing :path pseudo-header.");
+
+        return request;
+    }
+}

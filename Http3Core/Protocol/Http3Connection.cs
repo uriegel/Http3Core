@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net.Quic;
 using System.Text;
+using Http3Core.Http;
 
 namespace Http3Core.Protocol;
 
@@ -293,8 +294,11 @@ public sealed class Http3Connection
                                 },
                                 cancellationToken);
 
-                            foreach (var field in fields)
-                                Console.WriteLine($"{field.Name}: {field.Value}");
+                            var request = Http3RequestParser.Parse(fields);
+                            Console.WriteLine($"{request.Method} {request.Path} ({request.Scheme})");
+                            Console.WriteLine($"Authority: {request.Authority}");
+                            foreach (var header in request.Headers)
+                                Console.WriteLine($"{header.Key}: {header.Value}");
                         }
                         catch
                         {

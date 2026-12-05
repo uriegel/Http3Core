@@ -1,0 +1,13 @@
+namespace Http3Core.Http;
+
+public sealed class Http3Request
+{
+    public string Method { get; internal set; } = "";
+    public string Scheme { get; internal set; } = "";
+    public string Authority { get; internal set; } = "";
+    public string Path { get; internal set; } = "";
+
+    public Dictionary<string, string> Headers { get; } = [];
+
+    public MemoryStream Body { get; } = new();
+}

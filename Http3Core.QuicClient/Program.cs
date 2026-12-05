@@ -56,10 +56,20 @@ await encoderStream.WriteAsync(instruction2);
 Console.WriteLine("QPACK encoder instructions written.");
 
 var requestStream = await connection.OpenOutboundStreamAsync(QuicStreamType.Bidirectional);
-byte[] fieldSection = [0x02, 0x00, 0x80];
+var representations = new List<QpackEncodedRepresentation>
+{
+    QpackHeaderFieldEncoder.EncodeIndexedStaticRepresentation(17), // :method: GET
+    QpackHeaderFieldEncoder.EncodeIndexedStaticRepresentation(23), // :scheme: https
+    QpackHeaderFieldEncoder.EncodeLiteralWithNameReferenceStaticRepresentation(0, "localhost:5000"), // :authority
+    QpackHeaderFieldEncoder.EncodeIndexedStaticRepresentation(1),  // :path: /
+    QpackHeaderFieldEncoder.EncodeLiteralWithLiteralNameRepresentation("user-agent", "Http3Core")
+};
+var encoded = QpackFieldSectionEncoder.Encode(requiredInsertCount: 0, baseIndex: 0, representations, maximumTableCapacity: 4096);
+byte[] fieldSection = encoded.Data;
 
 // Register the dynamic-table reference before sending HEADERS.
-http3Connection.RegisterOutstandingFieldSection(requestStream.Id, referencesDynamicTable: true);
+if (encoded.ReferencesDynamicTable)
+    http3Connection.RegisterOutstandingFieldSection(requestStream.Id, referencesDynamicTable: true);
 await Http3FrameWriter.WriteAsync(requestStream, 0x01, fieldSection);
 
 Console.WriteLine(
@@ -70,7 +80,7 @@ Console.WriteLine(
 requestStream.CompleteWrites();
 
 // Wait for the server's Section Acknowledgment.
-await http3Connection.SectionAcknowledged;
+// NOT NOW await http3Connection.SectionAcknowledged;
 
 Console.WriteLine($"Outstanding after ACK: " +
     $"{http3Connection.GetOutstandingFieldSectionCount(requestStream.Id)}");
@@ -93,7 +103,7 @@ static async Task ReadResponseAsync(QuicStream stream, Http3Connection http3Conn
                     throw new InvalidDataException("Unexpected additional HEADERS frame.");
 
                 headersReceived = true;
-    
+
                 using var payload = new MemoryStream(frame.Payload);
                 var fields = await http3Connection.DecodeFieldSectionAsync(payload, cancellationToken);
 

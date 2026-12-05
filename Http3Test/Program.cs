@@ -1,4 +1,5 @@
-﻿using Http3Core.Protocol;
+﻿using Http3Core.Http;
+using Http3Core.Protocol;
 
 ulong[] values =
 [
@@ -715,5 +716,22 @@ using var stream39 = new MemoryStream(dataFrame);
 frame = await Http3FrameReader.TryReadAsync(stream39);
 Console.WriteLine(frame?.Type); // 0
 Console.WriteLine(System.Text.Encoding.ASCII.GetString(frame!.Payload)); // ABC
+
+Console.WriteLine();
+
+var fields = new List<QpackHeaderField>
+{
+    new(":method", "GET"),
+    new(":scheme", "https"),
+    new(":authority", "localhost:5000"),
+    new(":path", "/"),
+    new("user-agent", "curl/8.0"),
+    new("accept", "*/*")
+};
+var request = Http3RequestParser.Parse(fields);
+Console.WriteLine($"{request.Method} {request.Path}");
+Console.WriteLine($"Host: {request.Authority}");
+foreach (var header in request.Headers)
+    Console.WriteLine($"{header.Key}: {header.Value}");
 
 Console.WriteLine();

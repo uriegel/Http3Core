@@ -45,7 +45,6 @@ Console.WriteLine("HTTP/3 connection started.");
 await http3Connection.Initialized;
 
 var encoderStream = http3Connection.QpackEncoderStream!;
-Console.WriteLine($"Client encoder stream ID: {encoderStream.Id}");
 byte[] instruction1 = QpackEncoderStreamInstruction.EncodeSetDynamicTableCapacity(4096);
 byte[] instruction2 = QpackEncoderStreamInstruction.EncodeInsertWithoutNameReference("x-custom-header", "hello");
 Console.WriteLine($"Writing capacity: {Convert.ToHexString(instruction1)}");
@@ -53,75 +52,75 @@ await encoderStream.WriteAsync(instruction1);
 Console.WriteLine($"Writing insertion: {Convert.ToHexString(instruction2)}");
 await encoderStream.WriteAsync(instruction2);
 
-Console.WriteLine("QPACK encoder instructions written.");
+const int requestCount = 10;
 
-var requestStream = await connection.OpenOutboundStreamAsync(QuicStreamType.Bidirectional);
-var representations = new List<QpackEncodedRepresentation>
-{
-    QpackHeaderFieldEncoder.EncodeIndexedStaticRepresentation(17), // :method: GET
-    QpackHeaderFieldEncoder.EncodeIndexedStaticRepresentation(23), // :scheme: https
-    QpackHeaderFieldEncoder.EncodeLiteralWithNameReferenceStaticRepresentation(0, "localhost:5000"), // :authority
-    QpackHeaderFieldEncoder.EncodeIndexedStaticRepresentation(1),  // :path: /
-    QpackHeaderFieldEncoder.EncodeLiteralWithLiteralNameRepresentation("user-agent", "Http3Core")
-};
-var encoded = QpackFieldSectionEncoder.Encode(requiredInsertCount: 0, baseIndex: 0, representations, maximumTableCapacity: 4096);
-byte[] fieldSection = encoded.Data;
+var tasks = Enumerable.Range(1, requestCount)
+    .Select(id => SendRequestAsync(
+        id, connection, http3Connection, cancellation.Token));
 
-// Register the dynamic-table reference before sending HEADERS.
-if (encoded.ReferencesDynamicTable)
-    http3Connection.RegisterOutstandingFieldSection(requestStream.Id, referencesDynamicTable: true);
-await Http3FrameWriter.WriteAsync(requestStream, 0x01, fieldSection);
+var responses = await Task.WhenAll(tasks);
 
-Console.WriteLine(
-    $"Outstanding before ACK: " +
-    $"{http3Connection.GetOutstandingFieldSectionCount(requestStream.Id)}");
+Console.WriteLine();
+Console.WriteLine("All requests completed:");
 
-// Signal that the request is complete.
-requestStream.CompleteWrites();
-
-// Wait for the server's Section Acknowledgment.
-// NOT NOW await http3Connection.SectionAcknowledged;
-
-Console.WriteLine($"Outstanding after ACK: " +
-    $"{http3Connection.GetOutstandingFieldSectionCount(requestStream.Id)}");
-
-await ReadResponseAsync(requestStream, http3Connection, cancellation.Token);    
+for (int i = 0; i < responses.Length; i++)
+    Console.WriteLine($"Request {i + 1}: {responses[i]}");
 
 Console.WriteLine("HTTP/3 connection closed.");
 
-static async Task ReadResponseAsync(QuicStream stream, Http3Connection http3Connection, CancellationToken cancellationToken = default)
+static async Task<string> SendRequestAsync(int id, QuicConnection connection, Http3Connection http3Connection, CancellationToken cancellationToken)
 {
-    var headersReceived = false;            
+    await using var requestStream = await connection.OpenOutboundStreamAsync( QuicStreamType.Bidirectional, cancellationToken);
+
+    var representations = new List<QpackEncodedRepresentation>
+    {
+        QpackHeaderFieldEncoder.EncodeIndexedStaticRepresentation(17), // :method: GET
+        QpackHeaderFieldEncoder.EncodeIndexedStaticRepresentation(23), // :scheme: https
+        QpackHeaderFieldEncoder.EncodeLiteralWithNameReferenceStaticRepresentation(0, "localhost:5000"), // :authority
+        QpackHeaderFieldEncoder.EncodeLiteralWithLiteralNameRepresentation(":path", $"/request/{id}"),
+        QpackHeaderFieldEncoder.EncodeLiteralWithNameReferenceDynamicRepresentation(0, "hello")
+    };
+
+    var encoded = QpackFieldSectionEncoder.Encode(1, 1, representations, 4096);
+    await Http3FrameWriter.WriteAsync(requestStream, 0x01, encoded.Data, cancellationToken);
+    requestStream.CompleteWrites();
+
+    return await ReadResponseAsync(requestStream, http3Connection, cancellationToken);
+}
+
+static async Task<string> ReadResponseAsync(QuicStream stream, Http3Connection http3Connection, CancellationToken cancellationToken = default)
+{
+    var headersReceived = false;
     var body = new MemoryStream();
     while (await Http3FrameReader.TryReadAsync(stream, cancellationToken) is { } frame)
     {
         switch (frame.Type)
         {
             case 0x01: // HEADERS
-            {
-                if (headersReceived)
-                    throw new InvalidDataException("Unexpected additional HEADERS frame.");
+                {
+                    if (headersReceived)
+                        throw new InvalidDataException("Unexpected additional HEADERS frame.");
 
-                headersReceived = true;
+                    headersReceived = true;
 
-                using var payload = new MemoryStream(frame.Payload);
-                var fields = await http3Connection.DecodeFieldSectionAsync(payload, cancellationToken);
+                    using var payload = new MemoryStream(frame.Payload);
+                    var fields = await http3Connection.DecodeFieldSectionAsync(payload, cancellationToken);
 
-                Console.WriteLine("Response headers:");
-                foreach (var field in fields)
-                    Console.WriteLine($"{field.Name}: {field.Value}");
+                    Console.WriteLine("Response headers:");
+                    foreach (var field in fields)
+                        Console.WriteLine($"{field.Name}: {field.Value}");
 
-                break;
-            }
+                    break;
+                }
 
             case 0x00: // DATA
-            {
-                if (!headersReceived)
-                    throw new InvalidDataException("DATA received before HEADERS.");
+                {
+                    if (!headersReceived)
+                        throw new InvalidDataException("DATA received before HEADERS.");
 
-                await body.WriteAsync(frame.Payload, cancellationToken);
-                break;
-            }
+                    await body.WriteAsync(frame.Payload, cancellationToken);
+                    break;
+                }
 
             default:
                 Console.WriteLine($"Ignoring response frame type 0x{frame.Type:X}.");
@@ -132,9 +131,5 @@ static async Task ReadResponseAsync(QuicStream stream, Http3Connection http3Conn
     if (!headersReceived)
         throw new InvalidDataException("Response contains no HEADERS frame.");
 
-    string responseBody = Encoding.UTF8.GetString(body.ToArray());
-
-    Console.WriteLine();
-    Console.WriteLine("Response body:");
-    Console.WriteLine(responseBody);
+    return Encoding.UTF8.GetString(body.ToArray());
 }

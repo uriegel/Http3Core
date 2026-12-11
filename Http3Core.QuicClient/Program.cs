@@ -47,10 +47,13 @@ await http3Connection.Initialized;
 var encoderStream = http3Connection.QpackEncoderStream!;
 byte[] instruction1 = QpackEncoderStreamInstruction.EncodeSetDynamicTableCapacity(4096);
 byte[] instruction2 = QpackEncoderStreamInstruction.EncodeInsertWithoutNameReference("x-custom-header", "hello");
+byte[] instruction3 = QpackEncoderStreamInstruction.EncodeInsertWithoutNameReference("x-trailer", "done");
 Console.WriteLine($"Writing capacity: {Convert.ToHexString(instruction1)}");
 await encoderStream.WriteAsync(instruction1);
 Console.WriteLine($"Writing insertion: {Convert.ToHexString(instruction2)}");
 await encoderStream.WriteAsync(instruction2);
+Console.WriteLine($"Writing insertion: {Convert.ToHexString(instruction3)}");
+await encoderStream.WriteAsync(instruction3);
 
 const int requestCount = 10;
 
@@ -70,19 +73,35 @@ Console.WriteLine("HTTP/3 connection closed.");
 
 static async Task<string> SendRequestAsync(int id, QuicConnection connection, Http3Connection http3Connection, CancellationToken cancellationToken)
 {
-    await using var requestStream = await connection.OpenOutboundStreamAsync( QuicStreamType.Bidirectional, cancellationToken);
+    await using var requestStream = await connection.OpenOutboundStreamAsync(QuicStreamType.Bidirectional, cancellationToken);
 
-    var representations = new List<QpackEncodedRepresentation>
+    // Initial request headers.
+    var headerRepresentations = new List<QpackEncodedRepresentation>
     {
-        QpackHeaderFieldEncoder.EncodeIndexedStaticRepresentation(17), // :method: GET
+        QpackHeaderFieldEncoder.EncodeIndexedStaticRepresentation(20), // :method: POST
         QpackHeaderFieldEncoder.EncodeIndexedStaticRepresentation(23), // :scheme: https
         QpackHeaderFieldEncoder.EncodeLiteralWithNameReferenceStaticRepresentation(0, "localhost:5000"), // :authority
         QpackHeaderFieldEncoder.EncodeLiteralWithLiteralNameRepresentation(":path", $"/request/{id}"),
-        QpackHeaderFieldEncoder.EncodeLiteralWithNameReferenceDynamicRepresentation(0, "hello")
+        QpackHeaderFieldEncoder.EncodeIndexedDynamicRepresentation(1) // x-custom-header: hello
     };
 
-    var encoded = QpackFieldSectionEncoder.Encode(1, 1, representations, 4096);
-    await Http3FrameWriter.WriteAsync(requestStream, Http3FrameType.Headers, encoded.Data, cancellationToken);
+    var encodedHeaders = QpackFieldSectionEncoder.Encode(2, 2, headerRepresentations, 4096);
+    await Http3FrameWriter.WriteAsync(requestStream, Http3FrameType.Headers, encodedHeaders.Data, cancellationToken);
+
+    // Request body.
+    byte[] body = Encoding.UTF8.GetBytes("Hello from the client");
+    await Http3FrameWriter.WriteAsync(requestStream, Http3FrameType.Data, body, cancellationToken);
+
+    // Trailing headers.
+    var trailerRepresentations = new List<QpackEncodedRepresentation>
+    {
+        QpackHeaderFieldEncoder.EncodeIndexedDynamicRepresentation(0) // x-trailer: done
+    };
+
+    var encodedTrailers = QpackFieldSectionEncoder.Encode(2, 2, trailerRepresentations, 4096);
+    await Http3FrameWriter.WriteAsync(requestStream, Http3FrameType.Headers, encodedTrailers.Data, cancellationToken);
+
+    // End the request.
     requestStream.CompleteWrites();
 
     return await ReadResponseAsync(requestStream, http3Connection, cancellationToken);

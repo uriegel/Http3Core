@@ -7,14 +7,22 @@ public static class Http3RequestParser
     public static Http3Request Parse(IReadOnlyList<QpackHeaderField> fields)
     {
         var request = new Http3Request();
+
         bool regularHeaderSeen = false;
+        HashSet<string> pseudoHeaders = [];
 
         foreach (var field in fields)
         {
+            if (field.Name != field.Name.ToLowerInvariant())
+                throw new InvalidDataException($"HTTP/3 header names must be lowercase: {field.Name}");
+        
             if (field.Name.StartsWith(':'))
             {
                 if (regularHeaderSeen)
                     throw new InvalidDataException("Pseudo-headers must precede regular headers.");
+
+                if (!pseudoHeaders.Add(field.Name))
+                    throw new InvalidDataException($"Duplicate pseudo-header: {field.Name}");
 
                 switch (field.Name)
                 {
@@ -35,13 +43,15 @@ public static class Http3RequestParser
                         break;
 
                     default:
-                        throw new InvalidDataException(
-                            $"Unknown request pseudo-header: {field.Name}");
+                        throw new InvalidDataException($"Unknown request pseudo-header: {field.Name}");
                 }
             }
             else
             {
                 regularHeaderSeen = true;
+
+                if (!IsValidHeaderName(field.Name))
+                    throw new InvalidDataException($"Invalid HTTP header name: {field.Name}");                
 
                 if (!request.Headers.TryAdd(field.Name, field.Value))
                     throw new InvalidDataException($"Duplicate header: {field.Name}");
@@ -77,5 +87,24 @@ public static class Http3RequestParser
         }
 
         return trailers;
+    }    
+
+    static bool IsValidHeaderName(string name)
+    {
+        if (string.IsNullOrEmpty(name))
+            return false;
+
+        foreach (char c in name)
+        {
+            if (char.IsAsciiLetterOrDigit(c))
+                continue;
+
+            if ("!#$%&'*+-.^_`|~".Contains(c))
+                continue;
+
+            return false;
+        }
+
+        return true;
     }    
 }

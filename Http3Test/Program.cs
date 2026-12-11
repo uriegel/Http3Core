@@ -791,3 +791,80 @@ catch (InvalidDataException)
 }
 
 Console.WriteLine();
+
+try
+{
+    Http3RequestParser.Parse(
+    [
+        new(":method", "GET"),
+        new(":method", "POST"),
+        new(":scheme", "https"),
+        new(":authority", "localhost"),
+        new(":path", "/test")
+    ]);
+
+    throw new Exception("Test failed: duplicate pseudo-header accepted.");
+}
+catch (InvalidDataException)
+{
+    Console.WriteLine("Test passed: duplicate pseudo-header rejected.");
+}
+
+Console.WriteLine();
+
+try
+{
+    Http3RequestParser.Parse(
+    [
+        new(":method", "GET"),
+        new(":scheme", "https"),
+        new(":authority", "localhost"),
+        new(":path", "/test"),
+        new("content-type", "text/plain")
+    ]);
+
+    Console.WriteLine("Test passed: header name was accepted.");
+}
+catch (InvalidDataException)
+{
+    Console.WriteLine("Test failed: uppercase header name was rejected.");
+}
+try
+{
+    Http3RequestParser.Parse(
+    [
+        new(":method", "GET"),
+        new(":scheme", "https"),
+        new(":authority", "localhost"),
+        new(":path", "/test"),
+        new("Content-Type", "text/plain")
+    ]);
+
+    Console.WriteLine("Test passed: header name was accepted.");
+}
+catch (InvalidDataException)
+{
+    Console.WriteLine("Test failed: uppercase header name was rejected.");
+}
+
+Console.WriteLine();
+
+try
+{
+    Http3RequestParser.Parse(
+    [
+        new(":method", "GET"),
+        new(":scheme", "https"),
+        new(":authority", "localhost"),
+        new(":path", "/test"),
+        new("content type", "text/plain")
+    ]);
+
+    throw new Exception("Test failed: invalid header name was accepted.");
+}
+catch (InvalidDataException)
+{
+    Console.WriteLine("Test passed: invalid header name rejected.");
+}
+
+Console.WriteLine();

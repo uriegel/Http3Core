@@ -347,13 +347,17 @@ public sealed class Http3Connection
 
     async Task HandleRequestStreamAsync(QuicStream stream, CancellationToken cancellationToken)
     {
+        bool firstFrame = true;
         bool headersReceived = false;
-        bool referencesDynamicTable = false;
+        bool trailersReceived = false;
+
+        Http3Request? request = null;
 
         using var requestBody = new MemoryStream();
-        bool firstFrame = true;
+
         while (await Http3FrameReader.TryReadAsync(stream, cancellationToken) is { } frame)
         {
+            // The first frame on a request stream must be HEADERS.
             if (firstFrame)
             {
                 firstFrame = false;
@@ -366,26 +370,30 @@ public sealed class Http3Connection
             {
                 case Http3FrameType.Headers:
                 {
-                    if (headersReceived)
-                        throw new Http3Exception(Http3ErrorCode.FrameUnexpected, isConnectionError: true, "Unexpected additional HEADERS frame.");
+                    if (trailersReceived)
+                        throw new Http3Exception(Http3ErrorCode.FrameUnexpected, isConnectionError: true, "Unexpected HEADERS frame after trailers.");
 
-                    headersReceived = true;
-                    Console.WriteLine($"Received HEADERS frame on stream {stream.Id}");
+                    bool isTrailers = headersReceived;
+                    bool referencesDynamicTable = false;
+
+                    Console.WriteLine($"Received {(isTrailers ? "trailing " : "")}HEADERS frame on stream {stream.Id}");
 
                     using var payload = new MemoryStream(frame.Payload);
+
                     List<QpackHeaderField> fields;
 
                     // First: decode the QPACK field section.
                     try
                     {
-                        fields = await QpackFieldSectionDecoder.DecodeAsync(payload, peerDynamicTable, insertCountTracker, (ulong)peerDynamicTable.InsertCount, 4096, () =>
-                        {
-                            if (!referencesDynamicTable)
+                        fields = await QpackFieldSectionDecoder.DecodeAsync(payload, peerDynamicTable, insertCountTracker, (ulong)peerDynamicTable.InsertCount,
+                            4096, () =>
                             {
-                                referencesDynamicTable = true;
-                                outstandingStreams.Add(stream.Id);
-                            }
-                        }, cancellationToken);
+                                if (!referencesDynamicTable)
+                                {
+                                    referencesDynamicTable = true;
+                                    outstandingStreams.Add(stream.Id);
+                                }
+                            }, cancellationToken);
                     }
                     catch (OperationCanceledException)
                     {
@@ -399,71 +407,100 @@ public sealed class Http3Connection
                     // Second: acknowledge successful QPACK decoding.
                     if (referencesDynamicTable)
                     {
-                        byte[] instruction = QpackDecoderStreamInstruction.EncodeSectionAcknowledgment(stream.Id);
+                        var instruction = QpackDecoderStreamInstruction.EncodeSectionAcknowledgment(stream.Id);
                         await WriteQpackDecoderInstructionAsync(instruction, cancellationToken);
 
                         Console.WriteLine($"Section Acknowledgment sent for stream {stream.Id}");
                     }
 
-                    // Third: interpret the decoded fields as an HTTP request.
+                    // Third: interpret the decoded fields.
                     try
                     {
-                        var request = Http3RequestParser.Parse(fields);
+                        if (isTrailers)
+                        {
+                            var trailers = Http3RequestParser.ParseTrailers(fields);
 
-                        Console.WriteLine($"{request.Method} {request.Path} ({request.Scheme})");
-                        Console.WriteLine($"Authority: {request.Authority}");
+                            foreach (var trailer in trailers)
+                                request!.Trailers.Add(trailer.Key, trailer.Value);
 
-                        foreach (var header in request.Headers)
-                            Console.WriteLine($"{header.Key}: {header.Value}");
+                            trailersReceived = true;
+
+                            foreach (var trailer in request!.Trailers)
+                                Console.WriteLine($"{trailer.Key}: {trailer.Value}");
+                        }
+                        else
+                        {
+                            request = Http3RequestParser.Parse(fields);
+                            headersReceived = true;
+
+                            Console.WriteLine($"{request.Method} {request.Path} ({request.Scheme})");
+
+                            Console.WriteLine($"Authority: {request.Authority}");
+
+                            foreach (var header in request.Headers)
+                                Console.WriteLine($"{header.Key}: {header.Value}");
+                        }
                     }
                     catch (InvalidDataException ex)
                     {
                         throw new Http3Exception(Http3ErrorCode.MessageError, isConnectionError: false, $"Invalid HTTP request: {ex.Message}");
                     }
-                
+
                     break;
                 }
+
                 case Http3FrameType.Data:
+                {
                     if (!headersReceived)
                         throw new Http3Exception(Http3ErrorCode.FrameUnexpected, isConnectionError: true, "DATA received before HEADERS.");
 
+                    if (trailersReceived)
+                        throw new Http3Exception(Http3ErrorCode.FrameUnexpected, isConnectionError: true, "DATA received after trailers.");
+
                     await requestBody.WriteAsync(frame.Payload, cancellationToken);
+
                     break;
+                }
 
                 case Http3FrameType.CancelPush:
                 case Http3FrameType.Settings:
                 case Http3FrameType.PushPromise:
                 case Http3FrameType.GoAway:
                 case Http3FrameType.MaxPushId:
-                    throw new Http3Exception(Http3ErrorCode.FrameUnexpected, isConnectionError: true, $"Frame type 0x{frame.Type:X} is not permitted on a client request stream.");
-                   
+                    throw new Http3Exception(Http3ErrorCode.FrameUnexpected, isConnectionError: true, $"Frame type 0x{(ulong)frame.Type:X} is not permitted on a client request stream.");
+
                 default:
-                    Console.WriteLine($"Ignoring frame type 0x{frame.Type:X}.");
+                    Console.WriteLine($"Ignoring frame type 0x{(ulong)frame.Type:X}.");
                     break;
             }
         }
 
-        byte[] body = requestBody.ToArray();
-        Console.WriteLine($"Request completed on stream {stream.Id}, body length: {body.Length}");
+        if (firstFrame)
+            throw new Http3Exception(Http3ErrorCode.RequestIncomplete, isConnectionError: false, "Request stream ended without HEADERS.");
 
+        var body = requestBody.ToArray();
+
+        Console.WriteLine($"Request completed on stream {stream.Id}, body length: {body.Length}");
+        Console.WriteLine($"Trailer count: {request!.Trailers.Count}");
+
+        // Create response.
         var response = new Http3Response
         {
             StatusCode = 200
         };
+
         response.Headers.Add("content-type", "text/plain");
 
-        byte[] responseBody = Encoding.UTF8.GetBytes("Hello from Http3Core!");
+        var responseBody = Encoding.UTF8.GetBytes("Hello from Http3Core!");
         response.Body.Write(responseBody);
 
-        byte[] responseHeaders = Http3ResponseWriter.EncodeHeaders(response);
-
+        var responseHeaders = Http3ResponseWriter.EncodeHeaders(response);
         await Http3FrameWriter.WriteAsync(stream, Http3FrameType.Headers, responseHeaders, cancellationToken);
 
         if (response.Body.Length > 0)
-            await Http3FrameWriter.WriteAsync(stream, 0x00, Http3ResponseWriter.EncodeBody(response), cancellationToken);
+            await Http3FrameWriter.WriteAsync(stream, Http3FrameType.Data, Http3ResponseWriter.EncodeBody(response), cancellationToken);
 
-        // Finish the server's sending direction.
-        stream.CompleteWrites();        
+        stream.CompleteWrites();
     }
     
     async Task SendQpackStreamCancellationAsync(long streamId, CancellationToken cancellationToken)

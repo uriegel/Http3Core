@@ -8,6 +8,7 @@ public sealed class Http3Request
     public string Path { get; internal set; } = "";
 
     public Dictionary<string, string> Headers { get; } = [];
+    public Dictionary<string, string> Trailers { get; } = [];
 
     public MemoryStream Body { get; } = new();
 }

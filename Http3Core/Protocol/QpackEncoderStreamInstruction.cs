@@ -100,8 +100,17 @@ public static class QpackEncoderStreamInstruction
 
     public static async ValueTask ReadAsync(Stream stream, QpackDynamicTable table, CancellationToken cancellationToken = default)
     {
+        if (!await TryReadAsync(stream, table, cancellationToken))
+            throw new EndOfStreamException();    
+    }
+
+    public static async ValueTask<bool> TryReadAsync(Stream stream, QpackDynamicTable table, CancellationToken cancellationToken = default)
+    {
         var first = new byte[1];
-        await stream.ReadExactlyAsync(first, cancellationToken);
+
+        int bytesRead = await stream.ReadAsync(first.AsMemory(), cancellationToken);
+        if (bytesRead == 0)
+            return false;
 
         byte value = first[0];
 
@@ -114,12 +123,14 @@ public static class QpackEncoderStreamInstruction
             ulong capacity = await QpackInteger.ReadAsync(stream, 5, value, cancellationToken);
             if (capacity > int.MaxValue)
                 throw new InvalidDataException("Dynamic table capacity is too large.");
-
+    
             table.SetCapacity((int)capacity);
         }
         else
             await ReadDuplicateAsync(stream, table, value, cancellationToken);
-    }
+
+        return true;
+    }    
     static async ValueTask ReadInsertWithoutNameReferenceAsync(Stream stream, QpackDynamicTable table, byte firstByte, CancellationToken cancellationToken)
     {
         bool huffman = (firstByte & 0x20) != 0;

@@ -735,3 +735,59 @@ foreach (var header in request.Headers)
     Console.WriteLine($"{header.Key}: {header.Value}");
 
 Console.WriteLine();
+
+fields =
+[
+    new(":method", "POST"),
+    new(":scheme", "https"),
+    new(":authority", "localhost"),
+    new(":path", "/test"),
+    new("content-type", "text/plain")
+];
+
+request = Http3RequestParser.Parse(fields);
+
+Console.WriteLine($"{request.Method} {request.Path}");
+Console.WriteLine($"Content-Type: {request.Headers["content-type"]}");
+
+fields =
+[
+    new("x-checksum", "123456"),
+    new("x-status", "complete")
+];
+
+var trailers = Http3RequestParser.ParseTrailers(fields);
+
+foreach (var trailer in trailers)
+    Console.WriteLine($"{trailer.Key}: {trailer.Value}");
+
+try
+{
+    Http3RequestParser.ParseTrailers(
+    [
+        new(":method", "GET")
+    ]);
+
+    throw new Exception("Test failed: pseudo-header was accepted.");
+}
+catch (InvalidDataException)
+{
+    Console.WriteLine("Test passed: pseudo-header rejected.");
+}
+
+try
+{
+    Http3RequestParser.ParseTrailers(
+    [
+        new("x-checksum", "123"),
+        new("x-checksum", "456")
+    ]);
+
+    throw new Exception("Test failed: duplicate trailer was accepted.");
+}
+catch (InvalidDataException)
+{
+    Console.WriteLine("Test passed: duplicate trailer rejected.");
+}
+
+Console.WriteLine();

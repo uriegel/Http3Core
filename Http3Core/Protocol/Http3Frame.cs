@@ -1,6 +1,7 @@
 namespace Http3Core.Protocol;
 
 public sealed record Http3Frame(
-    ulong Type,
+    Http3FrameType Type,
     byte[] Payload
 );
+

@@ -82,7 +82,7 @@ static async Task<string> SendRequestAsync(int id, QuicConnection connection, Ht
     };
 
     var encoded = QpackFieldSectionEncoder.Encode(1, 1, representations, 4096);
-    await Http3FrameWriter.WriteAsync(requestStream, 0x01, encoded.Data, cancellationToken);
+    await Http3FrameWriter.WriteAsync(requestStream, Http3FrameType.Headers, encoded.Data, cancellationToken);
     requestStream.CompleteWrites();
 
     return await ReadResponseAsync(requestStream, http3Connection, cancellationToken);
@@ -96,31 +96,29 @@ static async Task<string> ReadResponseAsync(QuicStream stream, Http3Connection h
     {
         switch (frame.Type)
         {
-            case 0x01: // HEADERS
-                {
-                    if (headersReceived)
-                        throw new InvalidDataException("Unexpected additional HEADERS frame.");
+            case Http3FrameType.Headers:
+            {
+                if (headersReceived)
+                    throw new InvalidDataException("Unexpected additional HEADERS frame.");
 
-                    headersReceived = true;
+                headersReceived = true;
 
-                    using var payload = new MemoryStream(frame.Payload);
-                    var fields = await http3Connection.DecodeFieldSectionAsync(payload, cancellationToken);
+                using var payload = new MemoryStream(frame.Payload);
+                var fields = await http3Connection.DecodeFieldSectionAsync(payload, cancellationToken);
 
-                    Console.WriteLine("Response headers:");
-                    foreach (var field in fields)
-                        Console.WriteLine($"{field.Name}: {field.Value}");
+                Console.WriteLine("Response headers:");
+                foreach (var field in fields)
+                    Console.WriteLine($"{field.Name}: {field.Value}");
 
-                    break;
-                }
+                break;
+            }
 
-            case 0x00: // DATA
-                {
-                    if (!headersReceived)
-                        throw new InvalidDataException("DATA received before HEADERS.");
+            case Http3FrameType.Data:                
+                if (!headersReceived)
+                    throw new InvalidDataException("DATA received before HEADERS.");
 
-                    await body.WriteAsync(frame.Payload, cancellationToken);
-                    break;
-                }
+                await body.WriteAsync(frame.Payload, cancellationToken);
+                break;
 
             default:
                 Console.WriteLine($"Ignoring response frame type 0x{frame.Type:X}.");

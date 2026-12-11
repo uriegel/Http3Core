@@ -120,10 +120,15 @@ public sealed class Http3Connection
                         break;
 
                     case Http3StreamType.QpackEncoder:
+                        if (Interlocked.Exchange(ref qpackEncoderStreamReceived, 1) != 0)
+                            throw new Http3Exception(Http3ErrorCode.StreamCreationError, isConnectionError: true, "A second QPACK encoder stream was received.");
                         await HandleQpackStreamAsync(stream, "encoder", cancellationToken);
                         break;
 
                     case Http3StreamType.QpackDecoder:
+                        if (Interlocked.Exchange(ref qpackDecoderStreamReceived, 1) != 0)
+                            throw new Http3Exception(Http3ErrorCode.StreamCreationError, isConnectionError: true, "A second QPACK decoder stream was received.");
+
                         await HandleQpackStreamAsync(stream, "decoder", cancellationToken);
                         break;
 
@@ -133,13 +138,48 @@ public sealed class Http3Connection
                         break;
                 }
             }
+            catch (Http3Exception ex)
+            {
+                Console.WriteLine($"HTTP/3 error on stream {stream.Id}: {ex.ErrorCode} - {ex.Message}");
+
+                if (ex.IsConnectionError)
+                {
+                    Console.WriteLine("Closing HTTP/3 connection.");
+
+                    try
+                    {
+                        await connection.CloseAsync((long)ex.ErrorCode, cancellationToken);
+                    }
+                    catch (QuicException closeException)
+                    {
+                        Console.WriteLine($"Connection close failed: {closeException.Message}");
+                    }
+                }
+                else
+                {
+                    Console.WriteLine($"Aborting stream {stream.Id}.");
+
+                    stream.Abort(QuicAbortDirection.Both, (long)ex.ErrorCode);
+                }
+            }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 // Normal connection shutdown.
             }
+            catch (QuicException ex)
+            {
+                // QUIC transport errors are not HTTP/3 protocol errors.
+                Console.WriteLine($"QUIC error on stream {stream.Id}: {ex.QuicError}");
+            }
             catch (Exception ex)
             {
-                Console.WriteLine($"Stream {stream.Id} failed: {ex.Message}");
+                Console.WriteLine($"Unexpected error on stream {stream.Id}: {ex}");
+
+                try
+                {
+                    await connection.CloseAsync((long)Http3ErrorCode.InternalError, cancellationToken);
+                }
+                catch (QuicException) { } // The connection may already be closed.
             }
         }
     }
@@ -147,19 +187,27 @@ public sealed class Http3Connection
     async Task HandleControlStreamAsync(QuicStream stream, CancellationToken cancellationToken)
     {
         if (Interlocked.Exchange(ref controlStreamReceived, 1) != 0)
-            throw new InvalidDataException("A second HTTP/3 control stream was received.");
-
+            throw new Http3Exception(Http3ErrorCode.StreamCreationError, isConnectionError: true, "A second HTTP/3 control stream was received.");
+        
         Console.WriteLine("Control stream received.");
 
         // The first frame on a control stream MUST be SETTINGS.
         var frame = await Http3FrameReader.ReadAsync(stream, cancellationToken);
-        if (frame.Type != Http3FrameWriter.SettingsFrameType)
-            throw new InvalidDataException("The first control stream frame must be SETTINGS.");
+        if (frame.Type != Http3FrameType.Settings)
+            throw new Http3Exception(Http3ErrorCode.MissingSettings, isConnectionError: true, "The first control stream frame must be SETTINGS.");
 
         Console.WriteLine("Initial SETTINGS frame received.");
 
-        // Decode the SETTINGS payload.
-        PeerSettings = await Http3Settings.DecodePayloadAsync(frame.Payload, cancellationToken);
+        try
+        {
+            // Decode the SETTINGS payload.
+            PeerSettings = await Http3Settings.DecodePayloadAsync(frame.Payload, cancellationToken);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or ArgumentException)
+        {
+            throw new Http3Exception(Http3ErrorCode.SettingsError, isConnectionError: true, $"Invalid SETTINGS frame: {ex.Message}");
+        }
+        
         foreach (var setting in PeerSettings.Values)
             Console.WriteLine($"Setting 0x{setting.Key:X} = {setting.Value}");
 
@@ -168,6 +216,9 @@ public sealed class Http3Connection
         while (true)
         {
             frame = await Http3FrameReader.ReadAsync(stream, cancellationToken);
+            if (frame.Type == Http3FrameType.Settings)
+                throw new Http3Exception(Http3ErrorCode.SettingsError, isConnectionError: true, "A SETTINGS frame must not occur more than once.");
+
             Console.WriteLine($"Control frame received: 0x{frame.Type:X}");
         }
     }
@@ -206,48 +257,80 @@ public sealed class Http3Connection
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                var previousInsertCount = peerDynamicTable.InsertCount;
-                await QpackEncoderStreamInstruction.ReadAsync(stream, peerDynamicTable, cancellationToken);
-                var newInsertCount = peerDynamicTable.InsertCount;
-                insertCountTracker.NotifyInsertCountChanged();
-                if (newInsertCount > previousInsertCount)
+                try
                 {
-                    var increment = (ulong)(newInsertCount - previousInsertCount);
-                    var instruction = QpackDecoderStreamInstruction.EncodeInsertCountIncrement(increment);
-                    await WriteQpackDecoderInstructionAsync(instruction, cancellationToken);
-                }
+                    var previousInsertCount = peerDynamicTable.InsertCount;
+                    bool success = await QpackEncoderStreamInstruction.TryReadAsync(
+                        stream, peerDynamicTable, cancellationToken);
+                    if (!success)
+                        throw new Http3Exception(Http3ErrorCode.ClosedCriticalStream, isConnectionError: true,
+                            "The QPACK encoder stream was closed.");
 
-                Console.WriteLine($"QPACK Insert Count: {newInsertCount}");
+                    var newInsertCount = peerDynamicTable.InsertCount;
+                    insertCountTracker.NotifyInsertCountChanged();
+                    if (newInsertCount > previousInsertCount)
+                    {
+                        var increment = (ulong)(newInsertCount - previousInsertCount);
+                        var instruction = QpackDecoderStreamInstruction.EncodeInsertCountIncrement(increment);
+                        await WriteQpackDecoderInstructionAsync(instruction, cancellationToken);
+                    }
+
+                    Console.WriteLine($"QPACK Insert Count: {newInsertCount}");
+                }
+                catch (InvalidDataException ex)
+                {
+                    throw new Http3Exception(Http3ErrorCode.QpackEncoderStreamError, isConnectionError: true, ex.Message);
+                }
+                catch (EndOfStreamException ex)
+                {
+                    throw new Http3Exception(Http3ErrorCode.QpackEncoderStreamError, isConnectionError: true, $"Incomplete QPACK encoder instruction: {ex.Message}");
+                }
             }
         }
         else
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                var instruction = await QpackDecoderStreamInstruction.ReadAsync(stream, cancellationToken);
-                Console.WriteLine($"QPACK decoder instruction: {instruction.Type}: {instruction.Value}");
-                switch (instruction.Type)
+                try
                 {
-                    case QpackDecoderStreamInstructionType.SectionAcknowledgment:
-                        outstandingStreams.Acknowledge((long)instruction.Value);
-                        sectionAcknowledged.TrySetResult(true);
-                        Console.WriteLine($"Section Acknowledgment received for stream {instruction.Value}");
-                        break;
-                    case QpackDecoderStreamInstructionType.StreamCancellation:
-                        outstandingStreams.Cancel((long)instruction.Value);
-                        streamCancelled.TrySetResult((long)instruction.Value);
-                        Console.WriteLine($"Stream Cancellation received for stream {instruction.Value}");
-                        Console.WriteLine(
-                            $"Outstanding after cancellation: " +
-                            $"{outstandingStreams.GetOutstandingCount((long)instruction.Value)}");                        
-                        break;
-                    case QpackDecoderStreamInstructionType.InsertCountIncrement:
-                        // Already handled by the existing insert-count logic.
-                        break;
-                }                
+                    var (success, instruction) = await QpackDecoderStreamInstruction.TryReadAsync(stream, cancellationToken);
+                    if (!success)
+                        throw new Http3Exception(Http3ErrorCode.ClosedCriticalStream, isConnectionError: true, "The QPACK decoder stream was closed.");
+
+                    Console.WriteLine($"QPACK decoder instruction: {instruction.Type}: {instruction.Value}");
+                    
+                    switch (instruction.Type)
+                    {
+                        case QpackDecoderStreamInstructionType.SectionAcknowledgment:
+                            outstandingStreams.Acknowledge((long)instruction.Value);
+                            sectionAcknowledged.TrySetResult(true);
+                            Console.WriteLine($"Section Acknowledgment received for stream {instruction.Value}");
+                            break;
+                        case QpackDecoderStreamInstructionType.StreamCancellation:
+                            outstandingStreams.Cancel((long)instruction.Value);
+                            streamCancelled.TrySetResult((long)instruction.Value);
+                            Console.WriteLine($"Stream Cancellation received for stream {instruction.Value}");
+                            Console.WriteLine(
+                                $"Outstanding after cancellation: " +
+                                $"{outstandingStreams.GetOutstandingCount((long)instruction.Value)}");
+                            break;
+                        case QpackDecoderStreamInstructionType.InsertCountIncrement:
+                            // Already handled by the existing insert-count logic.
+                            break;
+                    }
+                }
+                catch (InvalidDataException ex)
+                {
+                    throw new Http3Exception(Http3ErrorCode.QpackDecoderStreamError, isConnectionError: true, ex.Message);
+                }
+                catch (EndOfStreamException ex)
+                {
+                    throw new Http3Exception(Http3ErrorCode.QpackDecoderStreamError, isConnectionError: true, $"Incomplete QPACK decoder instruction: {ex.Message}");
+                }
             }
         }
     }
+    
 
     async Task WriteQpackDecoderInstructionAsync(byte[] instruction, CancellationToken cancellationToken)
     {
@@ -268,73 +351,97 @@ public sealed class Http3Connection
         bool referencesDynamicTable = false;
 
         using var requestBody = new MemoryStream();
+        bool firstFrame = true;
         while (await Http3FrameReader.TryReadAsync(stream, cancellationToken) is { } frame)
         {
+            if (firstFrame)
+            {
+                firstFrame = false;
+
+                if (frame.Type != Http3FrameType.Headers)
+                    throw new Http3Exception(Http3ErrorCode.FrameUnexpected, isConnectionError: true, "The first frame on a request stream must be HEADERS.");
+            }
+
             switch (frame.Type)
             {
-                case 0x01: // HEADERS
+                case Http3FrameType.Headers:
+                {
+                    if (headersReceived)
+                        throw new Http3Exception(Http3ErrorCode.FrameUnexpected, isConnectionError: true, "Unexpected additional HEADERS frame.");
+
+                    headersReceived = true;
+                    Console.WriteLine($"Received HEADERS frame on stream {stream.Id}");
+
+                    using var payload = new MemoryStream(frame.Payload);
+                    List<QpackHeaderField> fields;
+
+                    // First: decode the QPACK field section.
+                    try
                     {
-                        if (headersReceived)
-                            throw new InvalidDataException("Unexpected additional HEADERS frame.");
-
-                        headersReceived = true;
-                        Console.WriteLine($"Received HEADERS frame on stream {stream.Id}");
-
-                        using var payload = new MemoryStream(frame.Payload);
-                        try
+                        fields = await QpackFieldSectionDecoder.DecodeAsync(payload, peerDynamicTable, insertCountTracker, (ulong)peerDynamicTable.InsertCount, 4096, () =>
                         {
-                            var fields = await QpackFieldSectionDecoder.DecodeAsync(payload, peerDynamicTable, insertCountTracker,
-                                (ulong)peerDynamicTable.InsertCount, 4096, () =>
-                                {
-                                    if (!referencesDynamicTable)
-                                    {
-                                        referencesDynamicTable = true;
-                                        outstandingStreams.Add(stream.Id);
-                                    }
-                                },
-                                cancellationToken);
-
-                            var request = Http3RequestParser.Parse(fields);
-                            Console.WriteLine($"{request.Method} {request.Path} ({request.Scheme})");
-                            Console.WriteLine($"Authority: {request.Authority}");
-                            foreach (var header in request.Headers)
-                                Console.WriteLine($"{header.Key}: {header.Value}");
-                        }
-                        catch
-                        {
-                            if (referencesDynamicTable)
-                                await SendQpackStreamCancellationAsync(stream.Id, cancellationToken);
-
-                            throw;
-                        }
-
-                        if (referencesDynamicTable)
-                        {
-                            byte[] instruction = QpackDecoderStreamInstruction .EncodeSectionAcknowledgment(stream.Id);
-                            await WriteQpackDecoderInstructionAsync(instruction, cancellationToken);
-                            Console.WriteLine($"Section Acknowledgment sent for stream {stream.Id}");
-                        }
-
-                        break;
+                            if (!referencesDynamicTable)
+                            {
+                                referencesDynamicTable = true;
+                                outstandingStreams.Add(stream.Id);
+                            }
+                        }, cancellationToken);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        throw new Http3Exception(Http3ErrorCode.QpackDecompressionFailed, isConnectionError: true, $"QPACK field section decoding failed: {ex.Message}");
                     }
 
-                case 0x00: // DATA
+                    // Second: acknowledge successful QPACK decoding.
+                    if (referencesDynamicTable)
                     {
-                        if (!headersReceived)
-                            throw new InvalidDataException("DATA received before HEADERS.");
+                        byte[] instruction = QpackDecoderStreamInstruction.EncodeSectionAcknowledgment(stream.Id);
+                        await WriteQpackDecoderInstructionAsync(instruction, cancellationToken);
 
-                        await requestBody.WriteAsync(frame.Payload, cancellationToken);
-                        break;
+                        Console.WriteLine($"Section Acknowledgment sent for stream {stream.Id}");
                     }
 
+                    // Third: interpret the decoded fields as an HTTP request.
+                    try
+                    {
+                        var request = Http3RequestParser.Parse(fields);
+
+                        Console.WriteLine($"{request.Method} {request.Path} ({request.Scheme})");
+                        Console.WriteLine($"Authority: {request.Authority}");
+
+                        foreach (var header in request.Headers)
+                            Console.WriteLine($"{header.Key}: {header.Value}");
+                    }
+                    catch (InvalidDataException ex)
+                    {
+                        throw new Http3Exception(Http3ErrorCode.MessageError, isConnectionError: false, $"Invalid HTTP request: {ex.Message}");
+                    }
+                
+                    break;
+                }
+                case Http3FrameType.Data:
+                    if (!headersReceived)
+                        throw new Http3Exception(Http3ErrorCode.FrameUnexpected, isConnectionError: true, "DATA received before HEADERS.");
+
+                    await requestBody.WriteAsync(frame.Payload, cancellationToken);
+                    break;
+
+                case Http3FrameType.CancelPush:
+                case Http3FrameType.Settings:
+                case Http3FrameType.PushPromise:
+                case Http3FrameType.GoAway:
+                case Http3FrameType.MaxPushId:
+                    throw new Http3Exception(Http3ErrorCode.FrameUnexpected, isConnectionError: true, $"Frame type 0x{frame.Type:X} is not permitted on a client request stream.");
+                   
                 default:
                     Console.WriteLine($"Ignoring frame type 0x{frame.Type:X}.");
                     break;
             }
         }
-
-        if (!headersReceived)
-            throw new InvalidDataException("Request contains no HEADERS frame.");
 
         byte[] body = requestBody.ToArray();
         Console.WriteLine($"Request completed on stream {stream.Id}, body length: {body.Length}");
@@ -350,10 +457,10 @@ public sealed class Http3Connection
 
         byte[] responseHeaders = Http3ResponseWriter.EncodeHeaders(response);
 
-        await Http3FrameWriter.WriteAsync(stream, 0x01, responseHeaders);
+        await Http3FrameWriter.WriteAsync(stream, Http3FrameType.Headers, responseHeaders, cancellationToken);
 
         if (response.Body.Length > 0)
-            await Http3FrameWriter.WriteAsync(stream, 0x00, Http3ResponseWriter.EncodeBody(response));
+            await Http3FrameWriter.WriteAsync(stream, 0x00, Http3ResponseWriter.EncodeBody(response), cancellationToken);
 
         // Finish the server's sending direction.
         stream.CompleteWrites();        
@@ -378,5 +485,7 @@ public sealed class Http3Connection
 
     QuicStream? qpackDecoderStream;
     int controlStreamReceived;
+    int qpackEncoderStreamReceived;
+    int qpackDecoderStreamReceived;    
 }
 

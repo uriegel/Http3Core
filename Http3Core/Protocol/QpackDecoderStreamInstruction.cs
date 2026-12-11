@@ -94,27 +94,38 @@ public static class QpackDecoderStreamInstruction
 
     public static async ValueTask<QpackDecoderStreamInstructionResult> ReadAsync(Stream stream, CancellationToken cancellationToken = default)
     {
+        var (Success, Instruction) = await TryReadAsync(stream, cancellationToken);
+        if (!Success)
+            throw new EndOfStreamException();
+
+        return Instruction;
+    }
+
+    public static async ValueTask<(bool Success, QpackDecoderStreamInstructionResult Instruction)> TryReadAsync(
+        Stream stream, CancellationToken cancellationToken = default)
+    {
         var buffer = new byte[1];
         int bytesRead = await stream.ReadAsync(buffer.AsMemory(0, 1), cancellationToken);
         if (bytesRead == 0)
-            throw new EndOfStreamException();
+            return (false, default);
+
         byte first = buffer[0];
         if ((first & 0x80) != 0)
         {
             ulong streamId = await QpackInteger.ReadAsync(stream, 7, first, cancellationToken);
-            return new(QpackDecoderStreamInstructionType.SectionAcknowledgment, streamId);
+            return (true, new(QpackDecoderStreamInstructionType.SectionAcknowledgment, streamId));
         }
 
         if ((first & 0xC0) == 0x40)
         {
             ulong streamId = await QpackInteger.ReadAsync(stream, 6, first, cancellationToken);
-            return new(QpackDecoderStreamInstructionType.StreamCancellation, streamId);
+            return (true, new(QpackDecoderStreamInstructionType.StreamCancellation, streamId));
         }
 
         ulong increment = await QpackInteger.ReadAsync(stream, 6, first, cancellationToken);
         if (increment == 0)
             throw new InvalidDataException("Insert Count Increment must be greater than zero.");
 
-        return new(QpackDecoderStreamInstructionType.InsertCountIncrement, increment);
-    }
+        return (true, new(QpackDecoderStreamInstructionType.InsertCountIncrement, increment));
+    }    
 }

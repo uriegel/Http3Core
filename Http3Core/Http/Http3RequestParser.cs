@@ -62,4 +62,20 @@ public static class Http3RequestParser
 
         return request;
     }
+
+    public static Dictionary<string, string> ParseTrailers(IReadOnlyList<QpackHeaderField> fields)
+    {
+        var trailers = new Dictionary<string, string>();
+
+        foreach (var field in fields)
+        {
+            if (field.Name.StartsWith(':'))
+                throw new InvalidDataException("Pseudo-headers are not permitted in trailers.");
+
+            if (!trailers.TryAdd(field.Name, field.Value))
+                throw new InvalidDataException($"Duplicate trailer: {field.Name}");
+        }
+
+        return trailers;
+    }    
 }

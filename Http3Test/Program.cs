@@ -868,3 +868,213 @@ catch (InvalidDataException)
 }
 
 Console.WriteLine();
+
+try
+{
+    Http3RequestParser.Parse(
+    [
+        new(":method", "GET"),
+        new(":scheme", "https"),
+        new(":authority", "localhost"),
+        new(":path", "/test"),
+        new("content-type", "text/plain\ninjected")
+    ]);
+
+    throw new Exception("Test failed: invalid header value was accepted.");
+}
+catch (InvalidDataException)
+{
+    Console.WriteLine("Test passed: invalid header value rejected.");
+}
+
+Console.WriteLine();
+
+try
+{
+    Http3RequestParser.ParseTrailers(
+    [
+        new("X-Trailer", "done")
+    ]);
+
+    throw new Exception("Test failed: uppercase trailer name was accepted.");
+}
+catch (InvalidDataException)
+{
+    Console.WriteLine("Test passed: uppercase trailer name rejected.");
+}
+try
+{
+    Http3RequestParser.ParseTrailers(
+    [
+        new("invalid name", "done")
+    ]);
+
+    throw new Exception("Test failed: invalid trailer name was accepted.");
+}
+catch (InvalidDataException)
+{
+    Console.WriteLine("Test passed: invalid trailer name rejected.");
+}
+try
+{
+    Http3RequestParser.ParseTrailers(
+    [
+        new("x-trailer", "done\ninjected")
+    ]);
+
+    throw new Exception("Test failed: invalid trailer value was accepted.");
+}
+catch (InvalidDataException)
+{
+    Console.WriteLine("Test passed: invalid trailer value rejected.");
+}
+var trailers2 = Http3RequestParser.ParseTrailers(
+[
+    new("x-trailer", "done")
+]);
+if (trailers2["x-trailer"] != "done")
+    throw new Exception("Test failed: valid trailer was not preserved.");
+
+Console.WriteLine("Test passed: valid trailer accepted.");
+
+Console.WriteLine();
+
+try
+{
+    Http3RequestParser.ParseTrailers(
+    [
+        new("content-length", "123")
+    ]);
+    throw new Exception("Test failed: content-length was accepted in trailers.");
+}
+catch (InvalidDataException)
+{
+    Console.WriteLine(
+        "Test passed: content-length rejected in trailers.");
+}
+try
+{
+    Http3RequestParser.ParseTrailers(
+    [
+        new("host", "example.com")
+    ]);
+
+    throw new Exception("Test failed: host was accepted in trailers.");
+}
+catch (InvalidDataException)
+{
+    Console.WriteLine("Test passed: host rejected in trailers.");
+}
+try
+{
+    Http3RequestParser.ParseTrailers(
+    [
+        new("content-type", "text/plain")
+    ]);
+    throw new Exception("Test failed: content-type was accepted in trailers.");
+}
+catch (InvalidDataException)
+{
+    Console.WriteLine("Test passed: content-type rejected in trailers.");
+}
+trailers = Http3RequestParser.ParseTrailers(
+[
+    new("cache-control", "no-cache")
+]);
+if (trailers["cache-control"] != "no-cache")
+    throw new Exception("Test failed: cache-control was not preserved.");
+Console.WriteLine("Test passed: cache-control accepted in trailers.");
+
+var customTrailers = Http3RequestParser.ParseTrailers(
+[
+    new("x-checksum", "abc123")
+]);
+
+if (customTrailers["x-checksum"] != "abc123")
+    throw new Exception("Test failed: custom trailer was not preserved.");
+
+Console.WriteLine("Test passed: custom trailer accepted.");
+
+Console.WriteLine();
+
+request = Http3RequestParser.Parse(
+[
+    new(":method", "GET"),
+    new(":scheme", "https"),
+    new(":authority", "localhost"),
+    new(":path", "/test"),
+    new("te", "trailers")
+]);
+Console.WriteLine("Test passed: TE trailers accepted.");
+
+try
+{
+    Http3RequestParser.Parse(
+    [
+        new(":method", "GET"),
+        new(":scheme", "https"),
+        new(":authority", "localhost"),
+        new(":path", "/test"),
+        new("te", "gzip")
+    ]);
+
+    throw new Exception(
+        "Test failed: TE gzip was accepted.");
+}
+catch (InvalidDataException)
+{
+    Console.WriteLine("Test passed: TE gzip rejected.");
+}
+
+request = Http3RequestParser.Parse(
+[
+    new(":method", "GET"),
+    new(":scheme", "https"),
+    new(":authority", "localhost"),
+    new(":path", "/test"),
+    new("te", "Trailers")
+]);
+
+Console.WriteLine("Test passed: TE Trailers accepted.");
+
+Console.WriteLine();
+
+request = Http3RequestParser.Parse(
+[
+    new(":method", "GET"),
+    new(":scheme", "https"),
+    new(":authority", "example.com"),
+    new(":path", "/test"),
+    new("host", "example.com")
+]);
+Console.WriteLine("Test passed: matching Host and :authority accepted.");
+
+try
+{
+    Http3RequestParser.Parse(
+    [
+        new(":method", "GET"),
+        new(":scheme", "https"),
+        new(":authority", "example.com"),
+        new(":path", "/test"),
+        new("host", "other.example.com")
+    ]);
+
+    throw new Exception("Test failed: conflicting Host and :authority were accepted.");
+}
+catch (InvalidDataException)
+{
+    Console.WriteLine("Test passed: conflicting Host rejected.");
+}
+
+request = Http3RequestParser.Parse(
+[
+    new(":method", "GET"),
+    new(":scheme", "https"),
+    new(":authority", "example.com"),
+    new(":path", "/test"),
+    new("host", "EXAMPLE.COM")
+]);
+Console.WriteLine("Test passed: Host comparison is case-insensitive.");
+
+Console.WriteLine();

@@ -15,11 +15,11 @@ Console.WriteLine($"Valid until: {certificate.NotAfter}");
 
 var listenerOptions = new QuicListenerOptions
 {
-    ListenEndPoint = new IPEndPoint(IPAddress.Loopback, 5000),
+    ListenEndPoint = new IPEndPoint(IPAddress.Any, 4433),
 
     ApplicationProtocols =
     [
-        new SslApplicationProtocol("myquic-test")
+        new SslApplicationProtocol("h3")
     ],
 
     ConnectionOptionsCallback = (_, _, _) =>
@@ -33,12 +33,7 @@ var listenerOptions = new QuicListenerOptions
             ServerAuthenticationOptions = new SslServerAuthenticationOptions
             {
                 ServerCertificate = certificate,
-
-                ApplicationProtocols =
-                [
-                    new SslApplicationProtocol("myquic-test")
-                ],
-
+                ApplicationProtocols = [ new SslApplicationProtocol("h3") ],
                 EnabledSslProtocols = SslProtocols.Tls13
             }
         })

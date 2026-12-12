@@ -19,8 +19,7 @@ public static class Http3ResponseWriter
     }
 
     static int GetStatusCodeIndex(int statusCode)
-    {
-        return statusCode switch
+        => statusCode switch
         {
             200 => 25,
             204 => 26,
@@ -33,7 +32,6 @@ public static class Http3ResponseWriter
             500 => 33,
             _ => throw new NotSupportedException($"Status code {statusCode} is not in the QPACK static table.")
         };
-    }
 
     public static byte[] EncodeBody(Http3Response response)
         => response.Body.ToArray();

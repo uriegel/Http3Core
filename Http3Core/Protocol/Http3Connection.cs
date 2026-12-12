@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net.Quic;
 using System.Text;
+using System.Threading.Channels;
 using Http3Core.Http;
 
 namespace Http3Core.Protocol;
@@ -17,6 +18,9 @@ public sealed class Http3Connection
 
     public async Task RunAsync(CancellationToken cancellationToken = default)
     {
+        using var connectionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var connectionToken = connectionCts.Token;        
+
         // Open the server's own HTTP/3 control stream.
         await using var controlStream = await connection.OpenOutboundStreamAsync(QuicStreamType.Unidirectional, cancellationToken);
 
@@ -65,6 +69,7 @@ public sealed class Http3Connection
         }
         finally
         {
+            connectionCts.Cancel();
             Console.WriteLine($"Waiting for {activeStreams.Count} active stream handlers...");
             await Task.WhenAll([.. activeStreams.Values]);
             Console.WriteLine("All stream handlers finished.");
@@ -133,8 +138,8 @@ public sealed class Http3Connection
                         break;
 
                     default:
-                        Console.WriteLine(
-                            $"Unknown stream type: 0x{streamType:X}");
+                        Console.WriteLine($"Ignoring unknown unidirectional stream type: 0x{streamType:X}");
+                        await stream.CopyToAsync(Stream.Null, cancellationToken);
                         break;
                 }
             }
@@ -170,6 +175,10 @@ public sealed class Http3Connection
             {
                 // QUIC transport errors are not HTTP/3 protocol errors.
                 Console.WriteLine($"QUIC error on stream {stream.Id}: {ex.QuicError}");
+            }
+            catch (ChannelClosedException ex)
+            {
+                Console.WriteLine($"Channel closed on stream {stream.Id}: {ex.Message}");
             }
             catch (Exception ex)
             {
@@ -285,6 +294,11 @@ public sealed class Http3Connection
                 {
                     throw new Http3Exception(Http3ErrorCode.QpackEncoderStreamError, isConnectionError: true, $"Incomplete QPACK encoder instruction: {ex.Message}");
                 }
+                catch (QuicException ex)
+                {
+                    Console.WriteLine($"QUIC exception in QPACK {name} stream {stream.Id}: {ex.QuicError}, {ex.Message}");
+                    throw;
+                }                
             }
         }
         else
@@ -330,7 +344,6 @@ public sealed class Http3Connection
             }
         }
     }
-    
 
     async Task WriteQpackDecoderInstructionAsync(byte[] instruction, CancellationToken cancellationToken)
     {

@@ -7,7 +7,7 @@ using Http3Core.Protocol;
 
 var connectionOptions = new QuicClientConnectionOptions
 {
-    RemoteEndPoint = new IPEndPoint(IPAddress.Loopback, 5000),
+    RemoteEndPoint = new IPEndPoint(IPAddress.Loopback, 4433),
 
     MaxInboundUnidirectionalStreams = 3,
 
@@ -17,12 +17,7 @@ var connectionOptions = new QuicClientConnectionOptions
     ClientAuthenticationOptions = new SslClientAuthenticationOptions
     {
         TargetHost = "uriegel.de",
-
-        ApplicationProtocols =
-        [
-            new SslApplicationProtocol("myquic-test")
-        ],
-
+        ApplicationProtocols = [ new SslApplicationProtocol("h3") ],
         EnabledSslProtocols = SslProtocols.Tls13
     }
 };

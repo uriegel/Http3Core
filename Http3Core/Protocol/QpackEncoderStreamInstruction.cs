@@ -130,7 +130,8 @@ public static class QpackEncoderStreamInstruction
             await ReadDuplicateAsync(stream, table, value, cancellationToken);
 
         return true;
-    }    
+    }
+
     static async ValueTask ReadInsertWithoutNameReferenceAsync(Stream stream, QpackDynamicTable table, byte firstByte, CancellationToken cancellationToken)
     {
         bool huffman = (firstByte & 0x20) != 0;

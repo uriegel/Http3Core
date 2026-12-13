@@ -88,9 +88,7 @@ public sealed class QpackDynamicTable
         lock (sync)
         {
             ArgumentOutOfRangeException.ThrowIfLessThan(baseIndex, 0);
-
-            if (postBaseIndex < 0)
-                throw new ArgumentOutOfRangeException(nameof(postBaseIndex));
+            ArgumentOutOfRangeException.ThrowIfNegative(postBaseIndex);
 
             int absoluteIndex = checked(baseIndex + postBaseIndex);
 

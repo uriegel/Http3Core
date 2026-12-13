@@ -1078,3 +1078,94 @@ request = Http3RequestParser.Parse(
 Console.WriteLine("Test passed: Host comparison is case-insensitive.");
 
 Console.WriteLine();
+
+{
+    var table100 = new QpackDynamicTable(4096);
+    table100.SetCapacity(4096);
+
+    // Static table index 46 = content-type
+    using var stream = new MemoryStream();
+
+    // Insert With Name Reference, T=1, index=46
+    stream.WriteByte(0xC0 | 46);
+
+    // Value: "text/html"
+    await QpackString.WriteAsync(stream, "text/html");
+
+    stream.Position = 0;
+
+    bool success = await QpackEncoderStreamInstruction.TryReadAsync(stream, table100);
+
+    Console.WriteLine($"Success: {success}");
+    Console.WriteLine($"Table insert count == 1 {table100.InsertCount == 1}");
+
+    var entry100 = table100.GetRelative(0);
+
+    Console.WriteLine($"content-type {entry100.Name == "content-type"}");
+    Console.WriteLine($"Value == \"text/html\" {entry100.Value == "text/html"}");
+}
+
+Console.WriteLine();
+
+{
+    var table100 = new QpackDynamicTable(4096);
+    table100.SetCapacity(4096);
+
+    table100.Insert("content-type", "text/html");
+
+    using var stream = new MemoryStream();
+
+    // Insert With Name Reference, T=0, index=0
+    stream.WriteByte(0x80);
+
+    // Value: "text/plain"
+    await QpackString.WriteAsync(stream, "text/plain");
+
+    stream.Position = 0;
+
+    bool success = await QpackEncoderStreamInstruction.TryReadAsync(stream, table100);
+
+    Console.WriteLine($"Success: {success}");
+    Console.WriteLine($"Table insert count == 2 {table100.InsertCount == 2}");
+
+    var newest = table100.GetRelative(0);
+    var previous = table100.GetRelative(1);
+
+    Console.WriteLine($"content-type {newest.Name == "content-type"}");
+    Console.WriteLine($"Value == \"text/plain\" {newest.Value == "text/plain"}");
+
+    Console.WriteLine($"previous content-type {previous.Name == "content-type"}");
+    Console.WriteLine($"previous Value == \"text/html\" {previous.Value == "text/html"}");
+}
+
+Console.WriteLine();
+
+{
+    var table100 = new QpackDynamicTable(4096);
+    table100.SetCapacity(4096);
+
+    using var stream = new MemoryStream();
+
+    // Dynamic name reference, index=0, but table is empty
+    stream.WriteByte(0x80);
+
+    await QpackString.WriteAsync(stream, "text/plain");
+
+    stream.Position = 0;
+
+    bool exceptionThrown = false;
+
+    try
+    {
+        await QpackEncoderStreamInstruction.TryReadAsync(stream, table100);
+    }
+    catch (InvalidDataException)
+    {
+        exceptionThrown = true;
+    }
+
+    Console.WriteLine($"exceptionThrown: {exceptionThrown}");
+    Console.WriteLine($"InsertCount == 0: {table100.InsertCount == 0}");
+}
+
+Console.WriteLine();

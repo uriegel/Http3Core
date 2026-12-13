@@ -166,15 +166,36 @@ public static class QpackEncoderStreamInstruction
 
     static async ValueTask ReadInsertWithNameReferenceStaticAsync(Stream stream, QpackDynamicTable table, byte firstByte, CancellationToken cancellationToken = default)
     {
-        bool isStatic = (firstByte & 0x40) != 0;
-        if (!isStatic)
-            throw new NotSupportedException("Dynamic table name references are not supported yet.");
-
         ulong nameIndex = await QpackInteger.ReadAsync(stream, 6, firstByte, cancellationToken);
-        if (nameIndex >= (ulong)QpackStaticTable.Count)
-            throw new InvalidDataException($"Invalid QPACK static table index: {nameIndex}");
+        string name;
 
-        string name = QpackStaticTable.Get((int)nameIndex).Name;
+        bool isStatic = (firstByte & 0x40) != 0;
+        if (isStatic)
+        {
+            if (nameIndex >= (ulong)QpackStaticTable.Count)
+                throw new InvalidDataException($"Invalid QPACK static table index: {nameIndex}");
+
+            name = QpackStaticTable.Get((int)nameIndex).Name;
+        }
+        else
+        {
+            if (nameIndex > int.MaxValue)
+                throw new InvalidDataException($"Invalid QPACK dynamic table index: {nameIndex}");
+
+            try
+            {
+                name = table.GetRelative((int)nameIndex).Name;
+            }
+            catch (ArgumentOutOfRangeException ex)
+            {
+                throw new InvalidDataException($"Invalid QPACK dynamic table index: {nameIndex}", ex);
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new InvalidDataException($"Invalid QPACK dynamic table reference: {nameIndex}", ex);
+            }            
+        }
+
         string value = await QpackString.ReadAsync(stream, cancellationToken);
 
         table.Insert(name, value);

@@ -502,9 +502,10 @@ public sealed class Http3Connection
             StatusCode = 200
         };
 
-        response.Headers.Add("content-type", "text/plain");
+        response.Headers.Add("content-type", "text/html");
 
-        var responseBody = Encoding.UTF8.GetBytes("Hello from Http3Core!");
+        //var responseBody = Encoding.UTF8.GetBytes("<html><head><link rel=\"icon\" href=\"data:,\"></head><body><h1>HTTP 3 Test</h1>Das ist ein HTTP Test</body></html>");
+        var responseBody = Encoding.UTF8.GetBytes("<html><head></head><body><h1>HTTP 3 Test</h1>Das ist ein HTTP Test</body></html>");
         response.Body.Write(responseBody);
 
         var responseHeaders = Http3ResponseWriter.EncodeHeaders(response);

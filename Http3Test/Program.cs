@@ -1,4 +1,5 @@
-﻿using Http3Core.Http;
+﻿using System.Text;
+using Http3Core.Http;
 using Http3Core.Protocol;
 
 ulong[] values =
@@ -1144,20 +1145,20 @@ Console.WriteLine();
     var table100 = new QpackDynamicTable(4096);
     table100.SetCapacity(4096);
 
-    using var stream = new MemoryStream();
+    using var stream100 = new MemoryStream();
 
     // Dynamic name reference, index=0, but table is empty
-    stream.WriteByte(0x80);
+    stream100.WriteByte(0x80);
 
-    await QpackString.WriteAsync(stream, "text/plain");
+    await QpackString.WriteAsync(stream100, "text/plain");
 
-    stream.Position = 0;
+    stream100.Position = 0;
 
     bool exceptionThrown = false;
 
     try
     {
-        await QpackEncoderStreamInstruction.TryReadAsync(stream, table100);
+        await QpackEncoderStreamInstruction.TryReadAsync(stream100, table100);
     }
     catch (InvalidDataException)
     {
@@ -1166,6 +1167,136 @@ Console.WriteLine();
 
     Console.WriteLine($"exceptionThrown: {exceptionThrown}");
     Console.WriteLine($"InsertCount == 0: {table100.InsertCount == 0}");
+}
+
+Console.WriteLine();
+
+var table101 = new QpackDynamicTable(4096);
+table101.SetCapacity(4096);
+table101.Insert("content-type", "text/html");
+using var stream1 = new MemoryStream();
+stream1.WriteByte(0x81); // Insert With Name Reference, T=0, index=1
+await QpackString.WriteAsync(stream1, "text/plain");
+stream1.Position = 0;
+try
+{
+    await QpackEncoderStreamInstruction.TryReadAsync(stream1, table101);
+    throw new Exception("Test failed: invalid dynamic index was accepted.");
+}
+catch (InvalidDataException)
+{
+    Console.WriteLine("Test passed: invalid dynamic index rejected.");
+}
+using var stream2 = new MemoryStream();
+stream2.WriteByte(0xBF); // Insert With Name Reference, T=0, prefix saturated
+await QpackInteger.WriteAsync(stream2, 1000, 6);
+await QpackString.WriteAsync(stream2, "text/plain");
+
+stream2.Position = 0;
+
+try
+{
+    await QpackEncoderStreamInstruction.TryReadAsync(stream2, table101);
+    throw new Exception("Test failed: oversized dynamic index was accepted.");
+}
+catch (InvalidDataException)
+{
+    Console.WriteLine("Test passed: oversized dynamic index rejected.");
+}
+
+Console.WriteLine();
+
+{
+    var table102 = new QpackDynamicTable(4096);
+    table102.SetCapacity(4096);
+
+    using var stream = new MemoryStream();
+
+    // Insert Without Name Reference, H=0, name length=12
+    stream.WriteByte(0x4C);
+
+    // Literal name: content-type
+    await stream.WriteAsync(Encoding.UTF8.GetBytes("content-type"));
+
+    // Literal value: text/html
+    await QpackString.WriteAsync(stream, "text/html");
+
+    stream.Position = 0;
+
+    bool success = await QpackEncoderStreamInstruction.TryReadAsync(stream, table102);
+
+    var newest = table102.GetRelative(0);
+
+    Console.WriteLine($"Success: {success}");
+    Console.WriteLine($"Insert count == 1: {table102.InsertCount == 1}");
+    Console.WriteLine($"Name == content-type: {newest.Name == "content-type"}");
+    Console.WriteLine($"Value == text/html: {newest.Value == "text/html"}");
+}
+
+Console.WriteLine();
+
+{
+    var table103 = new QpackDynamicTable(4096);
+    table103.SetCapacity(4096);
+
+    using var stream = new MemoryStream();
+
+    byte[] nameBytes = Encoding.UTF8.GetBytes("content-type");
+    byte[] encodedName = QpackHuffman.Encode(nameBytes);
+
+    // Insert Without Name Reference, H=1
+    // Name length is the encoded byte length.
+    stream.WriteByte((byte)(0x60 | encodedName.Length));
+
+    await stream.WriteAsync(encodedName);
+
+    await QpackString.WriteAsync(stream, "text/html");
+
+    stream.Position = 0;
+
+    bool success = await QpackEncoderStreamInstruction.TryReadAsync(stream, table103);
+
+    var newest = table103.GetRelative(0);
+
+    Console.WriteLine($"Success: {success}");
+    Console.WriteLine($"Insert count == 1: {table103.InsertCount == 1}");
+    Console.WriteLine($"Name == content-type: {newest.Name == "content-type"}");
+    Console.WriteLine($"Value == text/html: {newest.Value == "text/html"}");
+}
+
+Console.WriteLine();
+
+{
+    var table104 = new QpackDynamicTable(4096);
+    table104.SetCapacity(4096);
+
+    using var stream = new MemoryStream();
+
+    string name = "x-very-long-custom-header-name";
+
+    byte[] nameBytes = Encoding.UTF8.GetBytes(name);
+    byte[] encodedName = QpackHuffman.Encode(nameBytes);
+
+    // Insert Without Name Reference, H=1
+    await QpackInteger.WriteAsync(
+        stream,
+        (ulong)encodedName.Length,
+        5,
+        0x60);
+
+    await stream.WriteAsync(encodedName);
+    await QpackString.WriteAsync(stream, "test-value");
+
+    stream.Position = 0;
+
+    bool success = await QpackEncoderStreamInstruction.TryReadAsync(stream, table104);
+
+    var newest = table104.GetRelative(0);
+
+    Console.WriteLine($"Success: {success}");
+    Console.WriteLine($"Insert count == 1: {table104.InsertCount == 1}");
+    Console.WriteLine($"Name correct: {newest.Name == name}");
+    Console.WriteLine($"Value correct: {newest.Value == "test-value"}");
 }
 
 Console.WriteLine();

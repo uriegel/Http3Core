@@ -1300,3 +1300,275 @@ Console.WriteLine();
 }
 
 Console.WriteLine();
+
+{
+    var table105 = new QpackDynamicTable(4096);
+    table105.SetCapacity(4096);
+
+    using var stream = new MemoryStream();
+
+    // Insert Without Name Reference, H=1, name length=1
+    stream.WriteByte(0x61);
+
+    // Invalid Huffman padding
+    stream.WriteByte(0x00);
+
+    await QpackString.WriteAsync(stream, "test");
+
+    stream.Position = 0;
+
+    try
+    {
+        await QpackEncoderStreamInstruction.TryReadAsync(stream, table105);
+        throw new Exception("Test failed: invalid Huffman padding was accepted.");
+    }
+    catch (InvalidDataException)
+    {
+        Console.WriteLine("Test passed: invalid Huffman padding rejected.");
+    }
+}
+
+Console.WriteLine();
+
+{
+    var table106 = new QpackDynamicTable(4096);
+    table106.SetCapacity(4096);
+
+    using var stream = new MemoryStream();
+
+    // Insert Without Name Reference, H=1, name length=4
+    stream.WriteByte(0x64);
+
+    // EOS code: 30 one-bits, followed by padding
+    stream.Write(new byte[] { 0xFF, 0xFF, 0xFF, 0xFC });
+
+    await QpackString.WriteAsync(stream, "test");
+
+    stream.Position = 0;
+
+    try
+    {
+        await QpackEncoderStreamInstruction.TryReadAsync(stream, table106);
+        throw new Exception("Test failed: unexpected EOS was accepted.");
+    }
+    catch (InvalidDataException)
+    {
+        Console.WriteLine("Test passed: unexpected EOS rejected.");
+    }
+}
+
+Console.WriteLine();
+
+{
+    var table107 = new QpackDynamicTable(4096);
+    table107.SetCapacity(4096);
+
+    table107.Insert("content-type", "text/html");
+    table107.Insert("content-length", "123");
+
+    using var stream = new MemoryStream();
+
+    // Duplicate, relative index 0
+    stream.WriteByte(0x00);
+
+    stream.Position = 0;
+
+    await QpackEncoderStreamInstruction.TryReadAsync(stream, table107);
+
+    var newest = table107.GetRelative(0);
+    var previous = table107.GetRelative(1);
+
+    Console.WriteLine($"Insert count == 3: {table107.InsertCount == 3}");
+    Console.WriteLine($"Name: {newest.Name == "content-length"}");
+    Console.WriteLine($"Value: {newest.Value == "123"}");
+    Console.WriteLine($"Previous: {previous.Name == "content-length"}");
+}
+
+Console.WriteLine();
+
+{
+    var table108 = new QpackDynamicTable(4096);
+    table108.SetCapacity(4096);
+
+    table108.Insert("content-type", "text/html");
+    table108.Insert("content-length", "123");
+
+    using var stream = new MemoryStream();
+
+    // Duplicate, relative index 1
+    stream.WriteByte(0x01);
+
+    stream.Position = 0;
+
+    await QpackEncoderStreamInstruction.TryReadAsync(stream, table108);
+
+    var newest = table108.GetRelative(0);
+
+    Console.WriteLine($"Insert count == 3: {table108.InsertCount == 3}");
+    Console.WriteLine($"Name: {newest.Name == "content-type"}");
+    Console.WriteLine($"Value: {newest.Value == "text/html"}");
+}
+
+Console.WriteLine();
+
+{
+    var table109 = new QpackDynamicTable(4096);
+    table109.SetCapacity(4096);
+
+    table109.Insert("content-type", "text/html");
+
+    using var stream = new MemoryStream();
+
+    // Duplicate, relative index 1 (only index 0 exists)
+    stream.WriteByte(0x01);
+
+    stream.Position = 0;
+
+    try
+    {
+        await QpackEncoderStreamInstruction.TryReadAsync(stream, table109);
+        throw new Exception("Test failed: invalid duplicate index was accepted.");
+    }
+    catch (InvalidDataException)
+    {
+        Console.WriteLine("Test passed: invalid duplicate index rejected.");
+    }
+}
+
+Console.WriteLine();
+
+{
+    var table110 = new QpackDynamicTable(4096);
+
+    using var stream = new MemoryStream();
+
+    // Set Dynamic Table Capacity = 2048
+    await QpackInteger.WriteAsync(stream, 2048, 5, 0x20);
+
+    stream.Position = 0;
+
+    await QpackEncoderStreamInstruction.TryReadAsync(stream, table110);
+
+    Console.WriteLine($"Capacity == 2048: {table110.Capacity == 2048}");
+}
+
+Console.WriteLine();
+
+{
+    var table111 = new QpackDynamicTable(4096);
+    table111.SetCapacity(4096);
+
+    table111.Insert("a", "1");
+    table111.Insert("b", "2");
+    table111.Insert("c", "3");
+
+    using var stream = new MemoryStream();
+
+    // Set capacity to zero
+    await QpackInteger.WriteAsync(stream, 0, 5, 0x20);
+
+    stream.Position = 0;
+
+    await QpackEncoderStreamInstruction.TryReadAsync(stream, table111);
+
+    Console.WriteLine($"Capacity == 0: {table111.Capacity == 0}");
+    Console.WriteLine($"Current size == 0: {table111.CurrentSize == 0}");
+    Console.WriteLine($"Entries evicted: {table111.Count == 0}");
+}
+
+Console.WriteLine();
+
+{
+    var table112 = new QpackDynamicTable(4096);
+
+    using var stream = new MemoryStream();
+
+    await QpackInteger.WriteAsync(stream, 4097, 5, 0x20);
+
+    stream.Position = 0;
+
+    try
+    {
+        await QpackEncoderStreamInstruction.TryReadAsync(stream, table112);
+        throw new Exception("Test failed: excessive capacity was accepted.");
+    }
+    catch (InvalidDataException)
+    {
+        Console.WriteLine("Test passed: excessive capacity rejected.");
+    }
+}
+
+Console.WriteLine();
+
+{
+    var table113 = new QpackDynamicTable(4096);
+    table113.SetCapacity(4096);
+
+    table113.Insert("a", "1"); // Oldest
+    table113.Insert("b", "2");
+    table113.Insert("c", "3"); // Newest
+
+    // Each entry occupies 34 bytes (1 + 1 + 32).
+    // Reduce capacity from 4096 to 68 bytes.
+    using var stream = new MemoryStream();
+
+    await QpackInteger.WriteAsync(stream, 68, 5, 0x20);
+
+    stream.Position = 0;
+
+    await QpackEncoderStreamInstruction.TryReadAsync(stream, table113);
+
+    var newest = table113.GetRelative(0);
+    var previous = table113.GetRelative(1);
+
+    Console.WriteLine($"Capacity == 68: {table113.Capacity == 68}");
+    Console.WriteLine($"Count == 2: {table113.Count == 2}");
+    Console.WriteLine($"Current size == 68: {table113.CurrentSize == 68}");
+    Console.WriteLine($"Newest is c: {newest.Name == "c" && newest.Value == "3"}");
+    Console.WriteLine($"Previous is b: {previous.Name == "b" && previous.Value == "2"}");
+    Console.WriteLine($"Insert count still 3: {table113.InsertCount == 3}");
+}
+
+Console.WriteLine();
+
+{
+    var table114 = new QpackDynamicTable(4096);
+
+    using var stream = new MemoryStream();
+
+    // 1. Set Dynamic Table Capacity = 4096
+    await QpackInteger.WriteAsync(stream, 4096, 5, 0x20);
+
+    // 2. Insert Without Name Reference, H=0, name length=12
+    stream.WriteByte(0x4C);
+    await stream.WriteAsync(Encoding.UTF8.GetBytes("content-type"));
+    await QpackString.WriteAsync(stream, "text/html");
+
+    // 3. Insert With Name Reference, T=0, index=0
+    stream.WriteByte(0x80);
+    await QpackString.WriteAsync(stream, "text/plain");
+
+    // 4. Duplicate, relative index=0
+    stream.WriteByte(0x00);
+
+    stream.Position = 0;
+
+    int instructions20 = 0;
+
+    while (await QpackEncoderStreamInstruction.TryReadAsync(stream, table114))
+        instructions20++;
+
+    Console.WriteLine($"Instructions == 4: {instructions20 == 4}");
+    Console.WriteLine($"Insert count == 3: {table114.InsertCount == 3}");
+    Console.WriteLine($"Entry count == 3: {table114.Count == 3}");
+
+    var newest = table114.GetRelative(0);
+    var previous = table114.GetRelative(1);
+    var oldest = table114.GetRelative(2);
+
+    Console.WriteLine($"Newest: {newest.Value == "text/plain"}");
+    Console.WriteLine($"Previous: {previous.Value == "text/plain"}");
+    Console.WriteLine($"Oldest: {oldest.Value == "text/html"}");
+}
+
+Console.WriteLine();

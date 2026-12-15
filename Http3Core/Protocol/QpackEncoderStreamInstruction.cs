@@ -121,8 +121,8 @@ public static class QpackEncoderStreamInstruction
         else if ((value & 0xE0) == 0x20)
         {
             ulong capacity = await QpackInteger.ReadAsync(stream, 5, value, cancellationToken);
-            if (capacity > int.MaxValue)
-                throw new InvalidDataException("Dynamic table capacity is too large.");
+            if (capacity > (ulong)table.MaximumCapacity)
+                throw new InvalidDataException("Dynamic table capacity exceeds the maximum.");
     
             table.SetCapacity((int)capacity);
         }
@@ -157,10 +157,10 @@ public static class QpackEncoderStreamInstruction
             throw new InvalidDataException("Expected Duplicate instruction.");
 
         ulong relativeIndex = await QpackInteger.ReadAsync(stream, 5, firstByte, cancellationToken);
-        if (relativeIndex > int.MaxValue)
+        if (relativeIndex >= (ulong)table.InsertCount)
             throw new InvalidDataException("Invalid dynamic table index.");
 
-        var entry = table.GetRelative(table.InsertCount, (int)relativeIndex);
+        var entry = table.GetRelative((int)relativeIndex);
         table.Insert(entry.Name, entry.Value);
     }
 

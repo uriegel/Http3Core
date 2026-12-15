@@ -1572,3 +1572,61 @@ Console.WriteLine();
 }
 
 Console.WriteLine();
+
+{
+    var table115 = new QpackDynamicTable(4096);
+    table115.SetCapacity(4096);
+    table115.Insert("content-type", "text/html");
+
+    using var stream = new MemoryStream();
+
+    // Duplicate, relative index prefix saturated (31)
+    stream.WriteByte(0x1F);
+
+    stream.Position = 0;
+
+    try
+    {
+        await QpackEncoderStreamInstruction.TryReadAsync(stream, table115);
+        throw new Exception("Test failed: truncated integer was accepted.");
+    }
+    catch (EndOfStreamException)
+    {
+        Console.WriteLine("Test passed: truncated integer rejected.");
+    }
+
+    Console.WriteLine($"Insert count unchanged: {table115.InsertCount == 1}");
+    Console.WriteLine($"Entry count unchanged: {table115.Count == 1}");
+}
+
+Console.WriteLine();
+
+{
+    var table116 = new QpackDynamicTable(4096);
+    table116.SetCapacity(4096);
+
+    using var stream = new MemoryStream();
+
+    // Insert Without Name Reference, H=0, name length=1
+    stream.WriteByte(0x41);
+    stream.WriteByte((byte)'x');
+
+    // No value follows.
+
+    stream.Position = 0;
+
+    try
+    {
+        await QpackEncoderStreamInstruction.TryReadAsync(stream, table116);
+        throw new Exception("Test failed: missing value was accepted.");
+    }
+    catch (EndOfStreamException)
+    {
+        Console.WriteLine("Test passed: missing literal value rejected.");
+    }
+
+    Console.WriteLine($"Insert count unchanged: {table116.InsertCount == 0}");
+    Console.WriteLine($"Entry count unchanged: {table116.Count == 0}");
+}
+
+Console.WriteLine();

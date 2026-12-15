@@ -1630,3 +1630,269 @@ Console.WriteLine();
 }
 
 Console.WriteLine();
+
+// Section Acknowledgment
+{
+    const long streamId1 = 123;
+
+    var encoded = QpackDecoderStreamInstruction.EncodeSectionAcknowledgment(streamId1);
+
+    using var stream = new MemoryStream(encoded);
+
+    var result = await QpackDecoderStreamInstruction.ReadAsync(stream);
+
+    Console.WriteLine($"Section Acknowledgment: {result.Type == QpackDecoderStreamInstructionType.SectionAcknowledgment && result.Value == (ulong)streamId1}");
+}
+
+// Stream Cancellation
+{
+    const long streamId1 = 456;
+
+    var encoded = QpackDecoderStreamInstruction.EncodeStreamCancellation(streamId1);
+
+    using var stream = new MemoryStream(encoded);
+
+    var result = await QpackDecoderStreamInstruction.ReadAsync(stream);
+
+    Console.WriteLine($"Stream Cancellation: {result.Type == QpackDecoderStreamInstructionType.StreamCancellation && result.Value == (ulong)streamId1}");
+}
+
+// Insert Count Increment
+{
+    const ulong increment1 = 789;
+
+    var encoded = QpackDecoderStreamInstruction.EncodeInsertCountIncrement(increment1);
+
+    using var stream = new MemoryStream(encoded);
+
+    var result = await QpackDecoderStreamInstruction.ReadAsync(stream);
+
+    Console.WriteLine($"Insert Count Increment: {result.Type == QpackDecoderStreamInstructionType.InsertCountIncrement && result.Value == increment1}");
+}
+
+Console.WriteLine();
+
+// Section Acknowledgment: stream ID > 127
+{
+    const long streamId3 = 10000;
+
+    var encoded = QpackDecoderStreamInstruction.EncodeSectionAcknowledgment(streamId3);
+
+    using var stream = new MemoryStream(encoded);
+
+    var result = await QpackDecoderStreamInstruction.ReadAsync(stream);
+
+    Console.WriteLine($"Extended Section Acknowledgment: {result.Value == (ulong)streamId3}");
+}
+
+// Stream Cancellation: stream ID > 63
+{
+    const long streamId3 = 10000;
+
+    var encoded = QpackDecoderStreamInstruction.EncodeStreamCancellation(streamId3);
+
+    using var stream = new MemoryStream(encoded);
+
+    var result = await QpackDecoderStreamInstruction.ReadAsync(stream);
+
+    Console.WriteLine($"Extended Stream Cancellation: {result.Value == (ulong)streamId3}");
+}
+
+// Insert Count Increment: increment > 63
+{
+    const ulong increment3 = 10000;
+
+    var encoded = QpackDecoderStreamInstruction.EncodeInsertCountIncrement(increment3);
+
+    using var stream = new MemoryStream(encoded);
+
+    var result = await QpackDecoderStreamInstruction.ReadAsync(stream);
+
+    Console.WriteLine($"Extended Insert Count Increment: {result.Value == increment3}");
+}
+
+Console.WriteLine();
+
+// Wrong instruction type: expected Section Acknowledgment
+{
+    using var stream = new MemoryStream([0x40]);
+
+    try
+    {
+        await QpackDecoderStreamInstruction.ReadSectionAcknowledgmentAsync(stream);
+        Console.WriteLine("FAILED: wrong Section Acknowledgment type accepted.");
+    }
+    catch (InvalidDataException)
+    {
+        Console.WriteLine("Passed: wrong Section Acknowledgment type rejected.");
+    }
+}
+
+// Wrong instruction type: expected Stream Cancellation
+{
+    using var stream = new MemoryStream([0x80]);
+
+    try
+    {
+        await QpackDecoderStreamInstruction.ReadStreamCancellationAsync(stream);
+        Console.WriteLine("FAILED: wrong Stream Cancellation type accepted.");
+    }
+    catch (InvalidDataException)
+    {
+        Console.WriteLine("Passed: wrong Stream Cancellation type rejected.");
+    }
+}
+
+// Wrong instruction type: expected Insert Count Increment
+{
+    using var stream = new MemoryStream([0x80]);
+
+    try
+    {
+        await QpackDecoderStreamInstruction.ReadInsertCountIncrementAsync(stream);
+        Console.WriteLine("FAILED: wrong Insert Count Increment type accepted.");
+    }
+    catch (InvalidDataException)
+    {
+        Console.WriteLine("Passed: wrong Insert Count Increment type rejected.");
+    }
+}
+
+// Zero Insert Count Increment
+{
+    using var stream = new MemoryStream([0x00]);
+
+    try
+    {
+        await QpackDecoderStreamInstruction.ReadAsync(stream);
+        Console.WriteLine("FAILED: zero Insert Count Increment accepted.");
+    }
+    catch (InvalidDataException)
+    {
+        Console.WriteLine("Passed: zero Insert Count Increment rejected.");
+    }
+}
+
+Console.WriteLine();
+
+// Truncated Section Acknowledgment
+{
+    using var stream = new MemoryStream([0xFF]);
+
+    try
+    {
+        await QpackDecoderStreamInstruction.ReadAsync(stream);
+        Console.WriteLine("FAILED: truncated Section Acknowledgment accepted.");
+    }
+    catch (EndOfStreamException)
+    {
+        Console.WriteLine("Passed: truncated Section Acknowledgment rejected.");
+    }
+}
+
+// Truncated Stream Cancellation
+{
+    using var stream = new MemoryStream([0x7F]);
+
+    try
+    {
+        await QpackDecoderStreamInstruction.ReadAsync(stream);
+        Console.WriteLine("FAILED: truncated Stream Cancellation accepted.");
+    }
+    catch (EndOfStreamException)
+    {
+        Console.WriteLine("Passed: truncated Stream Cancellation rejected.");
+    }
+}
+
+// Truncated Insert Count Increment
+{
+    using var stream = new MemoryStream([0x3F]);
+
+    try
+    {
+        await QpackDecoderStreamInstruction.ReadAsync(stream);
+        Console.WriteLine("FAILED: truncated Insert Count Increment accepted.");
+    }
+    catch (EndOfStreamException)
+    {
+        Console.WriteLine("Passed: truncated Insert Count Increment rejected.");
+    }
+}
+
+Console.WriteLine();
+
+{
+    using var stream = new MemoryStream();
+
+    await stream.WriteAsync(
+        QpackDecoderStreamInstruction.EncodeSectionAcknowledgment(123));
+
+    await stream.WriteAsync(
+        QpackDecoderStreamInstruction.EncodeStreamCancellation(456));
+
+    await stream.WriteAsync(
+        QpackDecoderStreamInstruction.EncodeInsertCountIncrement(789));
+
+    stream.Position = 0;
+
+    int count = 0;
+
+    while (true)
+    {
+        var (success, instruction) =
+            await QpackDecoderStreamInstruction.TryReadAsync(stream);
+
+        if (!success)
+            break;
+
+        count++;
+
+        Console.WriteLine($"{instruction.Type}: {instruction.Value}");
+    }
+
+    Console.WriteLine($"Exactly three instructions: {count == 3}");
+}
+
+Console.WriteLine();
+
+// Negative Section Acknowledgment stream ID
+{
+    try
+    {
+        QpackDecoderStreamInstruction.EncodeSectionAcknowledgment(-1);
+        Console.WriteLine("FAILED: negative stream ID accepted.");
+    }
+    catch (ArgumentOutOfRangeException)
+    {
+        Console.WriteLine("Passed: negative Section Acknowledgment stream ID rejected.");
+    }
+}
+
+// Negative Stream Cancellation stream ID
+{
+    try
+    {
+        QpackDecoderStreamInstruction.EncodeStreamCancellation(-1);
+        Console.WriteLine("FAILED: negative stream ID accepted.");
+    }
+    catch (ArgumentOutOfRangeException)
+    {
+        Console.WriteLine("Passed: negative Stream Cancellation stream ID rejected.");
+    }
+}
+
+// Zero Insert Count Increment
+{
+    try
+    {
+        QpackDecoderStreamInstruction.EncodeInsertCountIncrement(0);
+        Console.WriteLine("FAILED: zero increment accepted.");
+    }
+    catch (ArgumentOutOfRangeException)
+    {
+        Console.WriteLine("Passed: zero Insert Count Increment rejected.");
+    }
+}
+
+Console.WriteLine();

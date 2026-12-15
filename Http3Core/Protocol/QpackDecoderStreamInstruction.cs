@@ -113,12 +113,16 @@ public static class QpackDecoderStreamInstruction
         if ((first & 0x80) != 0)
         {
             ulong streamId = await QpackInteger.ReadAsync(stream, 7, first, cancellationToken);
+            if (streamId > long.MaxValue)
+                throw new InvalidDataException("Invalid stream ID.");            
             return (true, new(QpackDecoderStreamInstructionType.SectionAcknowledgment, streamId));
         }
 
         if ((first & 0xC0) == 0x40)
         {
             ulong streamId = await QpackInteger.ReadAsync(stream, 6, first, cancellationToken);
+            if (streamId > long.MaxValue)
+                throw new InvalidDataException("Invalid stream ID.");            
             return (true, new(QpackDecoderStreamInstructionType.StreamCancellation, streamId));
         }
 

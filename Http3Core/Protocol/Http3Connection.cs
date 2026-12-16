@@ -503,16 +503,19 @@ public sealed class Http3Connection
         };
 
         response.Headers.Add("content-type", "text/html");
+        await Http3ResponseWriter.WriteHeadersAsync(stream, response, cancellationToken);
 
         //var responseBody = Encoding.UTF8.GetBytes("<html><head><link rel=\"icon\" href=\"data:,\"></head><body><h1>HTTP 3 Test</h1>Das ist ein HTTP Test</body></html>");
         var responseBody = Encoding.UTF8.GetBytes("<html><head></head><body><h1>HTTP 3 Test</h1>Das ist ein HTTP Test</body></html>");
-        response.Body.Write(responseBody);
+        int chunkSize = responseBody.Length / 3;
+        
+        await Http3ResponseWriter.WriteDataAsync(stream, responseBody.AsMemory(0, chunkSize), cancellationToken);
+        await Task.Delay(500, cancellationToken);
 
-        var responseHeaders = Http3ResponseWriter.EncodeHeaders(response);
-        await Http3FrameWriter.WriteAsync(stream, Http3FrameType.Headers, responseHeaders, cancellationToken);
+        await Http3ResponseWriter.WriteDataAsync(stream, responseBody.AsMemory(chunkSize, chunkSize), cancellationToken);
+        await Task.Delay(500, cancellationToken);
 
-        if (response.Body.Length > 0)
-            await Http3FrameWriter.WriteAsync(stream, Http3FrameType.Data, Http3ResponseWriter.EncodeBody(response), cancellationToken);
+        await Http3ResponseWriter.WriteDataAsync(stream, responseBody.AsMemory(chunkSize * 2), cancellationToken);
 
         stream.CompleteWrites();
     }

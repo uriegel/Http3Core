@@ -7,4 +7,6 @@ public sealed class Http3Response
     public Dictionary<string, string> Headers { get; } = [];
 
     public MemoryStream Body { get; } = new();
+
+    public IAsyncEnumerable<ReadOnlyMemory<byte>>? BodyStream { get; set; }
 }

@@ -1,3 +1,4 @@
+using System.Net.Quic;
 using Http3Core.Protocol;
 
 namespace Http3Core.Http;
@@ -16,6 +17,29 @@ public static class Http3ResponseWriter
 
         var encoded = QpackFieldSectionEncoder.Encode(requiredInsertCount: 0, baseIndex: 0, representations, maximumTableCapacity: 4096);
         return encoded.Data;
+    }
+
+    public static async ValueTask WriteHeadersAsync(QuicStream stream, Http3Response response, CancellationToken cancellationToken = default)
+    {
+        var responseHeaders = EncodeHeaders(response);
+        await Http3FrameWriter.WriteAsync(stream, Http3FrameType.Headers, responseHeaders, cancellationToken);
+    }
+
+    public static async ValueTask WriteDataAsync(QuicStream stream, ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default)
+    {
+        if (data.IsEmpty)
+            return;
+
+        await Http3FrameWriter.WriteAsync(stream, Http3FrameType.Data, data, cancellationToken);
+    }    
+
+    public static async ValueTask WriteBodyStreamAsync(QuicStream stream, Http3Response response, CancellationToken cancellationToken = default)
+    {
+        if (response.BodyStream is null)
+            return;
+
+        await foreach (var chunk in response.BodyStream.WithCancellation(cancellationToken))
+            await WriteDataAsync(stream, chunk, cancellationToken);
     }
 
     static int GetStatusCodeIndex(int statusCode)

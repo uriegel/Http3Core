@@ -16,7 +16,7 @@ public sealed class QpackOutstandingStreamManager
         lock (sync)
         {
             if (!streams.TryGetValue(streamId, out int count))
-                return;
+                throw new InvalidDataException($"Section Acknowledgment received for unknown stream {streamId}.");
 
             if (count == 1)
                 streams.Remove(streamId);

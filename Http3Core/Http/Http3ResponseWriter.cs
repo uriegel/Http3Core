@@ -31,7 +31,7 @@ public static class Http3ResponseWriter
             return;
 
         await Http3FrameWriter.WriteAsync(stream, Http3FrameType.Data, data, cancellationToken);
-    }    
+    }
 
     public static async ValueTask WriteBodyStreamAsync(QuicStream stream, Http3Response response, CancellationToken cancellationToken = default)
     {
@@ -40,6 +40,17 @@ public static class Http3ResponseWriter
 
         await foreach (var chunk in response.BodyStream.WithCancellation(cancellationToken))
             await WriteDataAsync(stream, chunk, cancellationToken);
+    }
+    
+    public static async ValueTask WriteResponseAsync(QuicStream stream, Http3Response response, CancellationToken cancellationToken = default)
+    {
+        await WriteHeadersAsync(stream, response, cancellationToken);
+        if (response.BodyStream is not null)
+            await WriteBodyStreamAsync(stream, response, cancellationToken);
+        else if (response.Body.Length > 0)
+            await WriteDataAsync(stream, EncodeBody(response), cancellationToken);
+
+        stream.CompleteWrites();
     }
 
     static int GetStatusCodeIndex(int statusCode)

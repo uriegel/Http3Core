@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Http3Core.Http;
 
 public sealed class Http3Request
@@ -11,4 +13,6 @@ public sealed class Http3Request
     public Dictionary<string, string> Trailers { get; } = [];
 
     public MemoryStream Body { get; } = new();
+    public byte[] GetBodyBytes() => Body.ToArray();
+    public string GetBodyText(Encoding? encoding = null) => (encoding ?? Encoding.UTF8).GetString(Body.ToArray());
 }

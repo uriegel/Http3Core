@@ -4,6 +4,7 @@ using System.Net.Security;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.Json;
 using CsTools.Extensions;
 using Http3Core.Http;
 using Http3Core.Protocol;
@@ -45,10 +46,21 @@ var server = new Http3Server
 {
     RequestHandler = async (request, response, cancellationToken) =>
     {
-        response.StatusCode = 200;
-        response.Headers.Add("content-type", "text/html; charset=utf-8");
+        if (request.Method == "POST")
+        {
+            var message = JsonSerializer.Deserialize<ClientMessage>(request.GetBodyText());
+            if (message is not null)
+                Console.WriteLine($"Client {message.Id}: {message.Message}");
 
-        response.BodyStream = GenerateBodyAsync();
+            response.Headers.Add("content-type", "text/plain");
+            response.Body.Write("JSON received"u8);
+        }
+        else
+        {
+            response.Headers.Add("content-type", "text/html; charset=utf-8");
+            response.BodyStream = GenerateBodyAsync();
+        }
+        response.StatusCode = 200;
     }
 };
 await using var listener = await QuicListener.ListenAsync(listenerOptions);
@@ -96,4 +108,11 @@ static async IAsyncEnumerable<ReadOnlyMemory<byte>> GenerateBodyAsync()
     yield return Encoding.UTF8.GetBytes("<p>First delayed chunk</p>");
     await Task.Delay(1000);
     yield return Encoding.UTF8.GetBytes("<p>Second delayed chunk</p></body></html>");
+}
+
+sealed class ClientMessage
+{
+    public int Id { get; set; }
+    public string Message { get; set; } = "";
+    public DateTime Timestamp { get; set; }
 }

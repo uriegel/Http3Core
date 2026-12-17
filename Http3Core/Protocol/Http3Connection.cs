@@ -364,8 +364,6 @@ public sealed class Http3Connection(QuicConnection connection, Http3Server? serv
 
         Http3Request? request = null;
 
-        using var requestBody = new MemoryStream();
-
         while (await Http3FrameReader.TryReadAsync(stream, cancellationToken) is { } frame)
         {
             // The first frame on a request stream must be HEADERS.
@@ -468,7 +466,7 @@ public sealed class Http3Connection(QuicConnection connection, Http3Server? serv
                     if (trailersReceived)
                         throw new Http3Exception(Http3ErrorCode.FrameUnexpected, isConnectionError: true, "DATA received after trailers.");
 
-                    await requestBody.WriteAsync(frame.Payload, cancellationToken);
+                    await request!.Body.WriteAsync(frame.Payload, cancellationToken);
 
                     break;
                 }
@@ -489,25 +487,16 @@ public sealed class Http3Connection(QuicConnection connection, Http3Server? serv
         if (firstFrame)
             throw new Http3Exception(Http3ErrorCode.RequestIncomplete, isConnectionError: false, "Request stream ended without HEADERS.");
 
-        var body = requestBody.ToArray();
-
-        Console.WriteLine($"Request completed on stream {stream.Id}, body length: {body.Length}");
+        Console.WriteLine($"Request completed on stream {stream.Id}, body length: {request!.Body.Length}");
         Console.WriteLine($"Trailer count: {request!.Trailers.Count}");
 
         if (server?.RequestHandler is null)
             throw new Http3Exception(Http3ErrorCode.InternalError, isConnectionError: false, "No HTTP request handler has been configured.");
 
+        request!.Body.Position = 0;
         var response = new Http3Response();
         await server.RequestHandler(request!, response, cancellationToken);
-
-        await Http3ResponseWriter.WriteHeadersAsync(stream, response, cancellationToken);
-
-        if (response.BodyStream is not null)
-            await Http3ResponseWriter.WriteBodyStreamAsync(stream, response, cancellationToken);
-        else if (response.Body.Length > 0)
-            await Http3ResponseWriter.WriteDataAsync(stream, Http3ResponseWriter.EncodeBody(response), cancellationToken);
-
-        stream.CompleteWrites();
+        await Http3ResponseWriter.WriteResponseAsync(stream, response, cancellationToken);
     }
     
     async Task SendQpackStreamCancellationAsync(long streamId, CancellationToken cancellationToken)

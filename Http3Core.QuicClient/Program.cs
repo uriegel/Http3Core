@@ -3,6 +3,7 @@ using System.Net.Quic;
 using System.Net.Security;
 using System.Security.Authentication;
 using System.Text;
+using System.Text.Json;
 using Http3Core.Protocol;
 
 var connectionOptions = new QuicClientConnectionOptions
@@ -77,6 +78,7 @@ static async Task<string> SendRequestAsync(int id, QuicConnection connection, Ht
         QpackHeaderFieldEncoder.EncodeIndexedStaticRepresentation(23), // :scheme: https
         QpackHeaderFieldEncoder.EncodeLiteralWithNameReferenceStaticRepresentation(0, "localhost:5000"), // :authority
         QpackHeaderFieldEncoder.EncodeLiteralWithLiteralNameRepresentation(":path", $"/request/{id}"),
+        QpackHeaderFieldEncoder.EncodeLiteralWithLiteralNameRepresentation("content-type", "application/json"),
         QpackHeaderFieldEncoder.EncodeIndexedDynamicRepresentation(1) // x-custom-header: hello
     };
 
@@ -85,7 +87,14 @@ static async Task<string> SendRequestAsync(int id, QuicConnection connection, Ht
     await Http3FrameWriter.WriteAsync(requestStream, Http3FrameType.Headers, encodedHeaders.Data, cancellationToken);
 
     // Request body.
-    byte[] body = Encoding.UTF8.GetBytes("Hello from the client");
+    //byte[] body = Encoding.UTF8.GetBytes("Hello from the client");
+    var data = new
+    {
+        Id = id,
+        Message = "Hello from the HTTP/3 client",
+        Timestamp = DateTime.UtcNow
+    };
+    var body = JsonSerializer.SerializeToUtf8Bytes(data);
     await Http3FrameWriter.WriteAsync(requestStream, Http3FrameType.Data, body, cancellationToken);
 
     // Trailing headers.

@@ -6,15 +6,13 @@ using Http3Core.Http;
 
 namespace Http3Core.Protocol;
 
-public sealed class Http3Connection
+public sealed class Http3Connection(QuicConnection connection, Http3Server? server = null)
 {
     public Http3Settings? PeerSettings { get; private set; }
     public QuicStream? QpackEncoderStream { get; private set; }
     public Task Initialized => initialized.Task;
     public Task SectionAcknowledged => sectionAcknowledged.Task;
     public Task<long> StreamCancelled => streamCancelled.Task;
-
-    public Http3Connection(QuicConnection connection) => this.connection = connection;
 
     public async Task RunAsync(CancellationToken cancellationToken = default)
     {
@@ -496,26 +494,18 @@ public sealed class Http3Connection
         Console.WriteLine($"Request completed on stream {stream.Id}, body length: {body.Length}");
         Console.WriteLine($"Trailer count: {request!.Trailers.Count}");
 
-        // Create response.
-        var response = new Http3Response
-        {
-            StatusCode = 200
-        };
+        if (server?.RequestHandler is null)
+            throw new Http3Exception(Http3ErrorCode.InternalError, isConnectionError: false, "No HTTP request handler has been configured.");
 
-        response.Headers.Add("content-type", "text/html");
+        var response = new Http3Response();
+        await server.RequestHandler(request!, response, cancellationToken);
+
         await Http3ResponseWriter.WriteHeadersAsync(stream, response, cancellationToken);
 
-        //var responseBody = Encoding.UTF8.GetBytes("<html><head><link rel=\"icon\" href=\"data:,\"></head><body><h1>HTTP 3 Test</h1>Das ist ein HTTP Test</body></html>");
-        var responseBody = Encoding.UTF8.GetBytes("<html><head></head><body><h1>HTTP 3 Test</h1>Das ist ein HTTP Test</body></html>");
-        int chunkSize = responseBody.Length / 3;
-        
-        await Http3ResponseWriter.WriteDataAsync(stream, responseBody.AsMemory(0, chunkSize), cancellationToken);
-        await Task.Delay(500, cancellationToken);
-
-        await Http3ResponseWriter.WriteDataAsync(stream, responseBody.AsMemory(chunkSize, chunkSize), cancellationToken);
-        await Task.Delay(500, cancellationToken);
-
-        await Http3ResponseWriter.WriteDataAsync(stream, responseBody.AsMemory(chunkSize * 2), cancellationToken);
+        if (response.BodyStream is not null)
+            await Http3ResponseWriter.WriteBodyStreamAsync(stream, response, cancellationToken);
+        else if (response.Body.Length > 0)
+            await Http3ResponseWriter.WriteDataAsync(stream, Http3ResponseWriter.EncodeBody(response), cancellationToken);
 
         stream.CompleteWrites();
     }
@@ -527,14 +517,14 @@ public sealed class Http3Connection
         Console.WriteLine($"Stream Cancellation sent for stream {streamId}");
     }
     
-    readonly QuicConnection connection;
+    readonly QuicConnection connection = connection;
     readonly ConcurrentDictionary<long, Task> activeStreams = [];
     readonly QpackDynamicTable peerDynamicTable = new(4096);
     readonly QpackInsertCountTracker insertCountTracker = new();
     readonly SemaphoreSlim qpackDecoderWriteLock = new(1, 1);
     readonly TaskCompletionSource<bool> initialized = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly QpackOutstandingStreamManager outstandingStreams = new();
-    readonly TaskCompletionSource<bool> sectionAcknowledged = new(TaskCreationOptions.RunContinuationsAsynchronously);    
+    readonly TaskCompletionSource<bool> sectionAcknowledged = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly TaskCompletionSource<long> streamCancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     QuicStream? qpackDecoderStream;

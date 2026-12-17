@@ -81,6 +81,7 @@ static async Task<string> SendRequestAsync(int id, QuicConnection connection, Ht
     };
 
     var encodedHeaders = QpackFieldSectionEncoder.Encode(2, 2, headerRepresentations, 4096);
+    http3Connection.RegisterOutstandingFieldSection(requestStream.Id, referencesDynamicTable: true);
     await Http3FrameWriter.WriteAsync(requestStream, Http3FrameType.Headers, encodedHeaders.Data, cancellationToken);
 
     // Request body.
@@ -94,6 +95,7 @@ static async Task<string> SendRequestAsync(int id, QuicConnection connection, Ht
     };
 
     var encodedTrailers = QpackFieldSectionEncoder.Encode(2, 2, trailerRepresentations, 4096);
+    http3Connection.RegisterOutstandingFieldSection(requestStream.Id, referencesDynamicTable: true);    
     await Http3FrameWriter.WriteAsync(requestStream, Http3FrameType.Headers, encodedTrailers.Data, cancellationToken);
 
     // End the request.

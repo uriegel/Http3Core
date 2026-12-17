@@ -3,7 +3,9 @@ using System.Net.Quic;
 using System.Net.Security;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using CsTools.Extensions;
+using Http3Core.Http;
 using Http3Core.Protocol;
 
 var certificate = X509CertificateLoader.LoadPkcs12FromFile(
@@ -39,6 +41,16 @@ var listenerOptions = new QuicListenerOptions
         })
 };
 
+var server = new Http3Server
+{
+    RequestHandler = async (request, response, cancellationToken) =>
+    {
+        response.StatusCode = 200;
+        response.Headers.Add("content-type", "text/html; charset=utf-8");
+
+        response.BodyStream = GenerateBodyAsync();
+    }
+};
 await using var listener = await QuicListener.ListenAsync(listenerOptions);
 
 Console.WriteLine($"QUIC server listening on {listener.LocalEndPoint}");
@@ -52,7 +64,7 @@ while (true)
     _ = HandleConnectionAsync(connection);
 }
 
-static async Task HandleConnectionAsync(QuicConnection connection)
+async Task HandleConnectionAsync(QuicConnection connection)
 {
     await using (connection)
     {
@@ -60,7 +72,7 @@ static async Task HandleConnectionAsync(QuicConnection connection)
         {
             Console.WriteLine("Handling connection...");
 
-            var http3Connection = new Http3Connection(connection);
+            var http3Connection = new Http3Connection(connection, server);
 
             await http3Connection.RunAsync();
 
@@ -75,4 +87,13 @@ static async Task HandleConnectionAsync(QuicConnection connection)
             Console.WriteLine($"Connection error: {ex}");
         }
     }
+}
+
+static async IAsyncEnumerable<ReadOnlyMemory<byte>> GenerateBodyAsync()
+{
+    yield return Encoding.UTF8.GetBytes("<html><body><h1>HTTP/3 Streaming</h1>");
+    await Task.Delay(1000);
+    yield return Encoding.UTF8.GetBytes("<p>First delayed chunk</p>");
+    await Task.Delay(1000);
+    yield return Encoding.UTF8.GetBytes("<p>Second delayed chunk</p></body></html>");
 }

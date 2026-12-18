@@ -45,6 +45,13 @@ public static class Http3ResponseWriter
     public static async ValueTask WriteResponseAsync(QuicStream stream, Http3Response response, CancellationToken cancellationToken = default)
     {
         await WriteHeadersAsync(stream, response, cancellationToken);
+
+        if (response.HeadersOnly)
+        {
+            stream.CompleteWrites();
+            return;
+        }
+        
         if (response.BodyStream is not null)
             await WriteBodyStreamAsync(stream, response, cancellationToken);
         else if (response.Body.Length > 0)

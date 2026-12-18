@@ -4,7 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>0.0.3</Version>
+    <Version>0.0.4</Version>
     <AssemblyName>Http3Core</AssemblyName>
     <Authors>Uwe Riegel</Authors>
     <Company>Uwe Riegel</Company>		
